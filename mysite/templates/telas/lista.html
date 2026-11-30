@@ -1,0 +1,37 @@
+{% extends "core/base.html" %}
+{% block title %}Lista de alunos – Scope{% endblock %}
+{% block content %}
+{% url 'core:turmas' as voltar %}{% include "core/partials/_back.html" with href=voltar %}
+<h1 class="t" style="margin:70px 0 10px;font-size:18px">Lista de Alunos</h1>
+
+{% if aula %}
+  <div class="card" style="padding:8px;font-size:11px;display:flex;justify-content:space-around;margin-bottom:10px">
+    <span>Turma {{ turma.nome }}</span><span>{{ aula.data|date:"d/m/Y" }}</span><span>{{ aula.numero }}ª aula</span>
+  </div>
+  <div class="stats card" style="padding:8px;margin-bottom:10px">
+    <div><b>{{ stats.alunos }}</b>alunos</div><div><b>{{ stats.presentes }}</b>presentes</div>
+    <div><b>{{ stats.faltas }}</b>faltas</div><div><b>{{ stats.pendentes }}</b>pendentes</div>
+  </div>
+  <div class="acoes">
+    {% if aula.aberta %}
+      <a class="btn" href="{% url 'core:aula_qr' aula.id %}">QR Code</a>
+      <form method="post" action="{% url 'core:aula_encerrar' aula.id %}">{% csrf_token %}<button class="btn p">Encerrar aula</button></form>
+    {% else %}
+      <a class="btn" href="{% url 'core:aula_nova' turma.id %}">Nova aula</a>
+    {% endif %}
+  </div>
+  <div class="sc" style="margin-top:0">
+    {% for l in linhas %}
+      <a class="row {{ l.cor }}" href="{% url 'core:perfil' l.aluno.id %}"><i class="dot"></i>{{ l.aluno.nome }}<span class="rot">{{ l.rotulo }}</span></a>
+    {% empty %}
+      <p class="nota">Esta turma ainda não tem alunos.</p>
+    {% endfor %}
+  </div>
+{% else %}
+  <div class="card" style="margin-top:20px;text-align:center">
+    <b>Turma {{ turma.nome }}</b>
+    <p style="font-size:12px">Nenhuma aula iniciada hoje ({{ hoje|date:"d/m/Y" }}). Inicie a aula para gerar o QR Code e acompanhar a presença.</p>
+  </div>
+  <a class="ok" href="{% url 'core:aula_nova' turma.id %}">INICIAR AULA</a>
+{% endif %}
+{% endblock %}

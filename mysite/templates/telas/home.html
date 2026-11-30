@@ -1,0 +1,14 @@
+{% extends "core/base.html" %}
+{% block title %}Início – Scope{% endblock %}
+{% block content %}
+<div class="sp">Olá, {{ aluno.primeiro_nome }}</div>
+<a class="ib bl" href="{% url 'core:avisos' %}" aria-label="Avisos"><svg class="i"><use href="#i-bell"/></svg></a>
+{% include "core/partials/_gear.html" %}
+<div class="rd">REDIRECIONAMENTO</div>
+<div class="tl">
+  <a class="tile wide" href="{% url 'core:loc' %}">Confirmação de localização</a>
+  <a class="tile" href="{% url 'core:chat' %}">Chat<br>Scope IA</a>
+  <a class="tile" href="{% url 'core:freq' %}">Frequência geral</a>
+  <a class="tile wide" href="{% url 'core:qr' %}">Confirmar presença</a>
+</div>
+{% endblock %}

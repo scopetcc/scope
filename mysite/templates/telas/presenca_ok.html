@@ -1,0 +1,6 @@
+{% extends "core/base.html" %}
+{% block title %}Presença confirmada – Scope{% endblock %}
+{% block content %}
+{% include "core/_ok_card.html" with titulo="PRESENÇA CONFIRMADA" texto="Sua presença foi confirmada com sucesso" %}
+<a class="ok" style="margin-top:40px" href="{% url 'core:home' %}">VOLTAR</a>
+{% endblock %}

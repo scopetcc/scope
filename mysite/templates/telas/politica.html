@@ -1,0 +1,12 @@
+{% extends "core/base.html" %}
+{% block title %}Política de privacidade – Scope{% endblock %}
+{% block content %}
+{% url 'core:config' as voltar %}{% include "core/partials/_back.html" with href=voltar %}
+<div class="doc">
+  <h3>POLÍTICA DE PRIVACIDADE</h3>
+  <p><b>1. Objetivo e aceite.</b> O Scope é uma plataforma institucional de registro e acompanhamento de frequência escolar.</p>
+  <p><b>2. Dados coletados.</b> Nome, RA, turma, localização no momento da confirmação de presença e registros de frequência.</p>
+  <p><b>3. Uso dos dados.</b> Os dados são usados apenas para fins educacionais e de gestão escolar.</p>
+  <p><b>4. Direitos do titular.</b> Você pode solicitar acesso, correção ou exclusão dos seus dados à secretaria da escola.</p>
+</div>
+{% endblock %}

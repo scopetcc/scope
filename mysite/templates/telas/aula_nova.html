@@ -1,0 +1,18 @@
+{% extends "core/base.html" %}
+{% block title %}Iniciar aula – Scope{% endblock %}
+{% block content %}
+{% url 'core:lista' turma.id as voltar %}{% include "core/partials/_back.html" with href=voltar %}
+<h1 class="t s">INICIAR AULA<br>{{ turma.nome }}</h1>
+<form class="fs" method="post" novalidate>
+  {% csrf_token %}
+  <div class="f" style="margin-top:80px">
+    <select class="in" name="disciplina" {% if form.disciplina.errors %}aria-invalid="true"{% endif %}>
+      <option value="">Disciplina</option>
+      {% for d in form.fields.disciplina.queryset %}
+        <option value="{{ d.id }}" {% if form.disciplina.value|stringformat:"s" == d.id|stringformat:"s" %}selected{% endif %}>{{ d.nome }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <button class="ok" type="submit">INICIAR</button>
+</form>
+{% endblock %}

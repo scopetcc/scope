@@ -1,0 +1,16 @@
+{% extends "core/base.html" %}
+{% block title %}Login – Scope{% endblock %}
+{% block content %}
+{% include "core/partials/_gear.html" %}
+<h1 class="t">LOGIN</h1>
+<div class="f" style="margin-top:130px">
+  <a class="op" href="{% url 'core:aluno_login' %}"><svg><use href="#i-id"/></svg><span style="text-align:center">Aluno</span></a>
+  <a class="op" href="{% url 'core:prof_login' %}">
+    <svg><use href="#i-group"/></svg><span>Professores e gestão</span><small>Acesso<br>restrito</small>
+  </a>
+</div>
+<div class="ft">
+  <svg width="22" height="22" viewBox="0 0 24 24"><rect width="24" height="24" rx="4"/><path d="M5 17V8.5l7 5.2 7-5.2V17h-2.2v-5.7L12 16.3l-4.8-5V17z" fill="#fff"/></svg>
+  Não tenho cadastro. <a class="lk" href="{% url 'core:cadastro' %}">Cadastrar-me</a>
+</div>
+{% endblock %}

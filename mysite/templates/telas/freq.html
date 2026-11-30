@@ -1,0 +1,27 @@
+{% extends "core/base.html" %}
+{% block title %}Frequência geral – Scope{% endblock %}
+{% block content %}
+{% url 'core:home' as voltar %}{% include "core/partials/_back.html" with href=voltar %}
+<div class="card" style="margin-top:110px">
+  <div class="big" style="text-align:left;font-size:18px;display:flex;align-items:center;gap:8px"><svg class="i" style="width:20px;height:20px;margin:0"><use href="#i-chart"/></svg>Frequência Geral</div>
+  <b style="font-size:18px">{{ geral.percentual }}%</b>
+  <div class="bar" style="--p:{{ geral.percentual }}%"></div>
+  <small>Meta mínima: {{ meta }}%</small>
+  <hr>
+  <b>Este mês</b>
+  <div class="stats" style="margin:8px 0">
+    <div><b>{{ mes.presencas }}</b>presenças</div>
+    <div><b>{{ mes.faltas }}</b>faltas</div>
+    <div><b>{{ mes.atrasos }}</b>atrasos</div>
+  </div>
+  <hr>
+  <b>Frequência por disciplina</b>
+  {% for d in disciplinas %}
+    <p style="margin:8px 0 0;font-size:12px">{{ d.nome }}</p>
+    <div class="bar" style="--p:{{ d.percentual }}%"></div>
+  {% empty %}
+    <p style="margin:8px 0 0;font-size:12px">Ainda não há registros de presença.</p>
+  {% endfor %}
+</div>
+{% endblock %}
+

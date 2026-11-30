@@ -1,0 +1,30 @@
+{% extends "core/base.html" %}
+{% block title %}Configurações – Scope{% endblock %}
+{% block content %}
+{% url voltar as v %}{% include "core/partials/_back.html" with href=v %}
+<div style="margin:100px 22px 0">
+  <b style="color:var(--t);display:flex;align-items:center;gap:6px"><svg class="i" style="width:18px;height:18px;margin:0"><use href="#i-gear"/></svg>CONFIGURAÇÕES</b>
+  <div style="display:flex;gap:10px;align-items:center;margin:14px 0 20px">
+    <div class="av" style="width:38px;height:38px;font-size:12px">{{ iniciais }}</div>
+    <div style="font-size:12px">{{ nome }}<br>{{ ident }}</div>
+  </div>
+  <a class="op mini" href="{% url 'core:sobre' %}"><span>Sobre</span><svg class="i"><use href="#i-chev"/></svg></a>
+  <a class="op mini" href="{% url 'core:politica' %}"><span>Política de privacidade</span><svg class="i"><use href="#i-chev"/></svg></a>
+  <a class="op mini" href="{% url 'core:termo' %}"><span>Termo de uso</span><svg class="i"><use href="#i-chev"/></svg></a>
+  <button type="button" class="op mini" data-open="d-cache"><span>Limpar cache</span><svg class="i"><use href="#i-chev"/></svg></button>
+  <button type="button" class="op mini" data-open="d-sair"><span>Sair</span><svg class="i"><use href="#i-chev"/></svg></button>
+</div>
+
+<div class="dlg" id="d-cache"><div>
+  <b style="color:var(--t)">Limpar cache</b>
+  <p style="font-size:12px">Os dados armazenados em cache serão limpos e o aplicativo será reiniciado.<br><b>Você quer continuar?</b></p>
+  <button type="button" class="btn" data-close data-say="Cache limpo com sucesso">Limpar cache</button>
+  <button type="button" class="btn p" data-close>Cancelar</button>
+</div></div>
+
+<div class="dlg" id="d-sair"><div>
+  <p style="font-size:13px">Você tem certeza que deseja <b>sair da conta?</b></p>
+  <button type="button" class="btn" data-close>Não, mudei de ideia</button>
+  <form method="post" action="{% url 'core:sair' %}">{% csrf_token %}<button class="btn p">Sair</button></form>
+</div></div>
+{% endblock %}

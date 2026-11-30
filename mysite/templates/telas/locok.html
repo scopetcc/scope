@@ -1,0 +1,6 @@
+{% extends "core/base.html" %}
+{% block title %}Localização confirmada – Scope{% endblock %}
+{% block content %}
+{% include "core/_ok_card.html" with titulo="LOCALIZAÇÃO CONFIRMADA" texto="Sua localização foi confirmada com sucesso" %}
+<a class="ok" style="margin-top:40px" href="{% url 'core:home' %}">VOLTAR</a>
+{% endblock %}

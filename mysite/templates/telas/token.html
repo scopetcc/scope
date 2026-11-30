@@ -1,0 +1,16 @@
+{% extends "core/base.html" %}
+{% block title %}Registrar presença – Scope{% endblock %}
+{% block content %}
+{% url 'core:qr' as voltar %}{% include "core/partials/_back.html" with href=voltar %}
+<h1 class="t s">REGISTRAR<br>PRESENÇA</h1>
+<form class="fs" method="post" novalidate>
+  {% csrf_token %}
+  <div class="f" style="margin-top:80px">
+    <input class="in" name="nome" placeholder="Nome" value="{{ form.nome.value|default_if_none:'' }}"
+           {% if form.nome.errors %}aria-invalid="true"{% endif %}>
+    <input class="in" name="token" placeholder="Token" autocomplete="off" value="{{ form.token.value|default_if_none:'' }}"
+           {% if form.token.errors %}aria-invalid="true"{% endif %}>
+  </div>
+  <button class="ok" type="submit">CONFIRMAR</button>
+</form>
+{% endblock %}

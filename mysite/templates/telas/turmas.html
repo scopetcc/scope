@@ -1,0 +1,12 @@
+{% extends "core/base.html" %}
+{% block title %}Turmas – Scope{% endblock %}
+{% block content %}
+{% url 'core:prof_home' as voltar %}{% include "core/partials/_back.html" with href=voltar %}
+{% include "core/partials/_gear.html" %}
+<h1 class="t" style="margin:96px 0 18px;font-size:18px;display:flex;justify-content:center;align-items:center;gap:6px"><svg class="i" style="width:18px;height:18px;margin:0"><use href="#i-group"/></svg>TURMAS</h1>
+<div class="h">MANHÃ</div>
+<div class="g2">{% for t in manha %}<a href="{% url 'core:lista' t.id %}">{{ t.nome }}</a>{% empty %}<span class="vazio">—</span>{% endfor %}</div>
+<hr style="width:80%">
+<div class="h" style="margin-top:14px">TARDE</div>
+<div class="g2">{% for t in tarde %}<a href="{% url 'core:lista' t.id %}">{{ t.nome }}</a>{% empty %}<span class="vazio">—</span>{% endfor %}</div>
+{% endblock %}

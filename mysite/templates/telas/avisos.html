@@ -1,0 +1,17 @@
+{% extends "core/base.html" %}
+{% block title %}Avisos – Scope{% endblock %}
+{% block content %}
+{% url voltar as v %}{% include "core/partials/_back.html" with href=v %}
+{% include "core/partials/_gear.html" %}
+<h1 class="t" style="margin-top:96px;font-size:30px">AVISOS</h1>
+<div class="sc" style="margin-top:24px">
+  {% for a in avisos %}
+    <details {% if forloop.first %}open{% endif %}>
+      <summary>{{ a.data|date:"d/m/Y" }} · {{ a.titulo }}</summary>
+      <p>{{ a.texto }}</p>
+    </details>
+  {% empty %}
+    <details open><summary>Sem avisos</summary><p>Não há avisos no momento.</p></details>
+  {% endfor %}
+</div>
+{% endblock %}

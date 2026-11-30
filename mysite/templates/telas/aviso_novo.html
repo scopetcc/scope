@@ -1,0 +1,22 @@
+{% extends "core/base.html" %}
+{% block title %}Enviar aviso – Scope{% endblock %}
+{% block content %}
+{% url 'core:prof_home' as voltar %}{% include "core/partials/_back.html" with href=voltar %}
+<h1 class="t s">ENVIAR<br>AVISO</h1>
+<form class="fs" method="post" novalidate>
+  {% csrf_token %}
+  <div class="f" style="margin-top:60px">
+    <input class="in" name="titulo" placeholder="Título" maxlength="80" value="{{ form.titulo.value|default_if_none:'' }}"
+           {% if form.titulo.errors %}aria-invalid="true"{% endif %}>
+    <textarea class="in" name="texto" placeholder="Escreva o aviso" rows="4"
+              {% if form.texto.errors %}aria-invalid="true"{% endif %}>{{ form.texto.value|default_if_none:'' }}</textarea>
+    <select class="in" name="turma">
+      <option value="">Todas as turmas</option>
+      {% for t in form.fields.turma.queryset %}
+        <option value="{{ t.id }}" {% if form.turma.value|stringformat:"s" == t.id|stringformat:"s" %}selected{% endif %}>{{ t }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <button class="ok" type="submit">ENVIAR</button>
+</form>
+{% endblock %}

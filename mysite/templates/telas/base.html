@@ -1,0 +1,30 @@
+{% load static %}<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{% block title %}Scope – App{% endblock %}</title>
+<link rel="stylesheet" href="{% static 'core/css/scope.css' %}">
+{% block head %}{% endblock %}
+</head>
+<body>
+
+{% include "core/partials/_icons.html" %}
+
+<main class="stage">
+  {# Cada página do Django é UMA tela do protótipo #}
+  <section class="screen" {% block screen_attrs %}{% endblock %}>
+    {% block decor %}{% include "core/partials/_decor.html" %}{% endblock %}
+    {% include "core/partials/_statusbar.html" %}
+    {% block content %}{% endblock %}
+  </section>
+</main>
+
+{# Mensagens do Django (messages framework) viram o "toast" lido pelo scope.js #}
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<ul hidden id="flash">{% for m in messages %}<li>{{ m }}</li>{% endfor %}</ul>
+
+<script src="{% static 'core/js/scope.js' %}"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>
