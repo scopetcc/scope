@@ -1,4 +1,5 @@
 from django.db import models
+from django.conf import settings
 from django.contrib.postgres.fields import ArrayField  # opcional; não utilizado
 
 # Modelos gerados a partir do DI 2.0 — Plataforma de Controle Escolar
@@ -6,6 +7,7 @@ from django.contrib.postgres.fields import ArrayField  # opcional; não utilizad
 
 class Usuario(models.Model):
     id_usuario = models.BigAutoField(primary_key=True, db_column='id_usuario')
+    auth_user = models.OneToOneField(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='usuario_scope')
     nome = models.CharField(max_length=120)
     email = models.CharField(max_length=150, unique=True)
     senha_hash = models.TextField()

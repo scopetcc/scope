@@ -6,12 +6,12 @@
 <form class="fs" method="post" novalidate>
   {% csrf_token %}
   <div class="f" style="margin-top:70px">
-    <input class="in" name="usuario" placeholder="Usuário" autocomplete="username"
+    <input class="in" name="usuario" placeholder="Registro funcional ou e-mail" autocomplete="username"
            value="{{ form.usuario.value|default_if_none:'' }}" {% if form.usuario.errors %}aria-invalid="true"{% endif %}>
     <input class="in" type="password" name="senha" placeholder="Senha" autocomplete="current-password"
            {% if form.senha.errors %}aria-invalid="true"{% endif %}>
   </div>
-  <p class="nota">O acesso via GOV.BR ainda não está integrado; por enquanto use o usuário criado pela secretaria.</p>
+  <p class="nota">Informe seu registro funcional ou e-mail institucional.</p>
   <button class="ok" type="submit">CONFIRMAR</button>
 </form>
 {% endblock %}
