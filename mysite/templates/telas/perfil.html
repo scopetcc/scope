@@ -1,0 +1,23 @@
+{% extends "core/base.html" %}
+{% block title %}Detalhes do aluno – Scope{% endblock %}
+{% block content %}
+{% url 'core:lista' voltar_turma as voltar %}{% include "core/partials/_back.html" with href=voltar %}
+<h1 class="t" style="margin:70px 0 14px;font-size:16px">Detalhes do Aluno</h1>
+<div class="card" style="display:flex;gap:12px;align-items:center">
+  <div class="av" style="width:64px;height:64px">{{ aluno.iniciais }}</div>
+  <div style="font-size:12px"><b style="font-size:15px">{{ aluno.nome }}</b><br>RA: {{ aluno.ra }}<br>Turma: {{ aluno.turma.nome }}{% if aluno.turma.curso %} · {{ aluno.turma.curso }}{% endif %}</div>
+</div>
+<div class="card" style="margin-top:14px">
+  <b>Frequência geral</b><br><b style="font-size:26px;color:var(--t)">{{ geral.percentual }}%</b>
+  <div class="bar" style="--p:{{ geral.percentual }}%"></div>
+  <div class="stats"><div><b>{{ geral.presencas }}</b>presenças</div><div><b>{{ geral.faltas }}</b>faltas</div><div><b>{{ geral.atrasos }}</b>atrasos</div></div>
+</div>
+<div class="card" style="margin-top:14px">
+  <b>Histórico de presença</b>
+  {% for p in historico %}
+    <div class="row {{ p.cor }}" {% if forloop.first %}style="margin-top:8px"{% endif %}><i class="dot"></i>{{ p.aula.data|date:"d/m/Y" }} ({{ p.aula.data|date:"D"|lower }}) · {{ p.aula.numero }}ª aula · {{ p.aula.disciplina }}</div>
+  {% empty %}
+    <p class="nota">Sem registros ainda.</p>
+  {% endfor %}
+</div>
+{% endblock %}

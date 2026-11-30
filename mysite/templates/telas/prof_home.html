@@ -1,0 +1,16 @@
+{% extends "core/base.html" %}
+{% block title %}Home do professor – Scope{% endblock %}
+{% block content %}
+{% include "core/partials/_gear.html" %}
+<h1 class="t" style="margin:62px 22px 0;text-align:left;font-size:20px">Home | Professor</h1>
+<div class="card" style="margin-top:22px;display:flex;gap:12px;align-items:center">
+  <div class="av">{{ professor.iniciais }}</div>
+  <div style="font-size:13px"><b>{{ professor.nome }}</b><br>{{ professor.registro|default:professor.user.username }}</div>
+</div>
+<div class="f" style="margin-top:50px">
+  <a class="op" href="{% url 'core:turmas' %}"><svg><use href="#i-group"/></svg><span>Turmas</span></a>
+  <a class="op" href="{% url 'core:aviso_novo' %}"><svg><use href="#i-warn"/></svg><span>Enviar avisos</span></a>
+  <a class="op" href="{% url 'core:turmas' %}"><svg><use href="#i-chart"/></svg><span>Frequência dos alunos</span></a>
+  <a class="op" href="{% url 'core:chat' %}"><svg><use href="#i-chat"/></svg><span>Chat</span></a>
+</div>
+{% endblock %}

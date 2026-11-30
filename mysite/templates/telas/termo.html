@@ -1,0 +1,12 @@
+{% extends "core/base.html" %}
+{% block title %}Termo de uso – Scope{% endblock %}
+{% block content %}
+{% url 'core:config' as voltar %}{% include "core/partials/_back.html" with href=voltar %}
+<div class="doc">
+  <h3>TERMO DE USO</h3>
+  <p><b>1. Como funciona a presença.</b> A presença é validada pela leitura do QR Code exibido pelo professor e pela confirmação da localização via GPS.</p>
+  <p><b>2. Conta e acesso.</b> Alunos acessam com RA e senha; professores e gestão acessam com o usuário fornecido pela escola.</p>
+  <p><b>3. Condutas proibidas.</b> Uso de GPS falso, compartilhamento de QR Code ou tentativa de confirmar presença fora da sala.</p>
+  <p><b>4. Problemas técnicos.</b> Se o celular ficar sem bateria ou internet, avise o professor para registro manual.</p>
+</div>
+{% endblock %}

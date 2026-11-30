@@ -1,0 +1,16 @@
+{% extends "core/base.html" %}
+{% block title %}Confirmar localização – Scope{% endblock %}
+{% block content %}
+{% url 'core:home' as voltar %}{% include "core/partials/_back.html" with href=voltar %}
+<div class="card" style="margin-top:120px">
+  <h1 class="t" style="margin:0 0 14px;font-size:28px">CONFIRMAR LOCALIZAÇÃO</h1>
+  <div style="background:#000;color:#fff;text-align:center;font-size:11px;padding:4px">LOCALIZAÇÃO ATUAL</div>
+  <div class="map" style="height:130px"></div>
+  <form method="post" id="form-loc">
+    {% csrf_token %}
+    <input type="hidden" name="lat">
+    <input type="hidden" name="lon">
+    <button class="ok" type="button" id="btn-loc" style="margin:0 auto;display:block">Confirmar</button>
+  </form>
+</div>
+{% endblock %}

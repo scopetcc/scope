@@ -1,0 +1,17 @@
+{% extends "core/base.html" %}
+{% block title %}Professores e gestão – Scope{% endblock %}
+{% block content %}
+{% url 'core:login' as voltar %}{% include "core/partials/_back.html" with href=voltar %}
+<h1 class="t s">PROFESSORES<br>E GESTÃO</h1>
+<form class="fs" method="post" novalidate>
+  {% csrf_token %}
+  <div class="f" style="margin-top:70px">
+    <input class="in" name="usuario" placeholder="Usuário" autocomplete="username"
+           value="{{ form.usuario.value|default_if_none:'' }}" {% if form.usuario.errors %}aria-invalid="true"{% endif %}>
+    <input class="in" type="password" name="senha" placeholder="Senha" autocomplete="current-password"
+           {% if form.senha.errors %}aria-invalid="true"{% endif %}>
+  </div>
+  <p class="nota">O acesso via GOV.BR ainda não está integrado; por enquanto use o usuário criado pela secretaria.</p>
+  <button class="ok" type="submit">CONFIRMAR</button>
+</form>
+{% endblock %}

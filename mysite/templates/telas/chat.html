@@ -1,0 +1,15 @@
+{% extends "core/base.html" %}
+{% block title %}Chat – Scope{% endblock %}
+{% block content %}
+{% url voltar as v %}{% include "core/partials/_back.html" with href=v %}
+{% include "core/partials/_gear.html" %}
+<div class="msgs" id="msgs">
+  <div class="m">Olá, {{ nome }}! O que você precisa?</div>
+  <div class="m">Consultar frequência · Abrir QR Code · Ver avisos</div>
+</div>
+<form id="cf" data-url="{% url 'core:chat_api' %}">
+  {% csrf_token %}
+  <input name="q" placeholder="Digite sua mensagem" autocomplete="off">
+  <button aria-label="Enviar"><svg class="i" style="width:18px;height:18px"><use href="#i-send"/></svg></button>
+</form>
+{% endblock %}

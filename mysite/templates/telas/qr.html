@@ -1,0 +1,8 @@
+{% extends "core/base.html" %}
+{% block title %}Escanear QR Code – Scope{% endblock %}
+{% block content %}
+{% url 'core:home' as voltar %}{% include "core/partials/_back.html" with href=voltar %}
+<a class="qr" href="{% url 'core:token' %}" role="button" aria-label="Informar o token da aula"></a>
+<p class="h" style="text-align:center;font-size:18px;font-weight:400">Escaneie o QR Code</p>
+<p class="nota">Leia o QR Code do professor com a câmera do celular (o token vem preenchido) ou toque no quadro para digitá-lo.</p>
+{% endblock %}

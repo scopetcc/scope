@@ -1,0 +1,16 @@
+{% extends "core/base.html" %}
+{% block title %}Aluno – Scope{% endblock %}
+{% block content %}
+{% url 'core:login' as voltar %}{% include "core/partials/_back.html" with href=voltar %}
+<h1 class="t">ALUNO</h1>
+<form class="fs" method="post" novalidate>
+  {% csrf_token %}
+  <div class="f">
+    <input class="in" name="ra" inputmode="numeric" placeholder="RA + dígito" autocomplete="username"
+           value="{{ form.ra.value|default_if_none:'' }}" {% if form.ra.errors %}aria-invalid="true"{% endif %}>
+    <input class="in" type="password" name="senha" placeholder="Senha" autocomplete="current-password"
+           {% if form.senha.errors %}aria-invalid="true"{% endif %}>
+  </div>
+  <button class="ok" type="submit">CONFIRMAR</button>
+</form>
+{% endblock %}

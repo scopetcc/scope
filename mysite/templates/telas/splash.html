@@ -1,0 +1,9 @@
+{% extends "core/base.html" %}
+{% block title %}Scope{% endblock %}
+{% block head %}<noscript><meta http-equiv="refresh" content="3;url={% url 'core:login' %}"></noscript>{% endblock %}
+{% block screen_attrs %}data-next="{% url 'core:login' %}" data-delay="2200"{% endblock %}
+{% block decor %}{% endblock %}
+{% block content %}
+<div style="margin-top:300px;text-align:center"><svg width="130" height="100"><use href="#logo"/></svg></div>
+<div class="ld"><i></i><i></i><i></i></div>
+{% endblock %}
