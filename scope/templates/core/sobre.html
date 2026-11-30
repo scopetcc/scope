@@ -1,7 +1,7 @@
 {% extends "core/base.html" %}
 {% block title %}Sobre – Scope{% endblock %}
 {% block content %}
-{% url 'core:config' as voltar %}{% include "core/partials/_back.html" with href=voltar %}
+{% url voltar as v %}{% include "core/partials/_back.html" with href=v %}
 <div class="doc">
   <h3>SOBRE</h3>
   <p>A comunicação dentro do ambiente escolar é essencial para garantir uma boa organização entre gestão, professores e alunos. Porém, em muitas escolas, a troca de informações ainda apresenta dificuldades.</p>

@@ -1,17 +1,36 @@
+import json
+import unicodedata
 from functools import wraps
+from datetime import timedelta
+from decimal import Decimal, InvalidOperation
 
 from django.contrib import messages
 from django.contrib.auth import authenticate, get_user_model, login as auth_login, logout as auth_logout
 from django.contrib.auth.decorators import login_required
 from django.db import IntegrityError, transaction
-from django.db.models import Q
+from django.db.models import Count, Q
+from django.http import JsonResponse
 from django.shortcuts import redirect, render
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from django.views.decorators.http import require_POST
 
-from .constants import STATUS_ATIVO, TIPO_ALUNO, TIPO_GESTAO, TIPO_PROFESSOR
+from .constants import (
+    META_FREQUENCIA_PERCENTUAL,
+    STATUS_ATIVO,
+    STATUS_PRESENCA_ATRASO,
+    STATUS_PRESENCA_FALTA,
+    STATUS_PRESENCA_PRESENTE,
+    TIPO_ALUNO,
+    TIPO_GESTAO,
+    TIPO_PROFESSOR,
+    VALIDADE_LOCALIZACAO_MINUTOS,
+)
 from .forms import CadastroAlunoForm, LoginAlunoForm, LoginProfessorForm
-from .models import Aluno, Gestao, Professor, TentativaLogin, Usuario
+from .models import Aluno, Aviso, Gestao, Presenca, Professor, TentativaLogin, Usuario
+
+
+LOCALIZACAO_SESSAO = 'scope_localizacao_confirmada'
 
 
 def _tipo_corresponde(usuario, tipo):
@@ -234,7 +253,7 @@ def home(request):
     return render(
         request,
         'core/home.html',
-        {'nome': request.user.usuario_scope.nome},
+        {'nome': _nome_primeiro(request.user.usuario_scope)},
     )
 
 
@@ -245,3 +264,276 @@ def prof_home(request):
         'core/prof_home.html',
         {'nome': request.user.usuario_scope.nome},
     )
+
+
+def _nome_primeiro(usuario):
+    partes = usuario.nome.split()
+    return partes[0] if partes else ''
+
+
+def _rota_home(usuario):
+    if _tipo_corresponde(usuario, TIPO_ALUNO):
+        return 'core:home'
+    return 'core:prof_home'
+
+
+def _usuario_scope_ativo(request):
+    usuario = getattr(request.user, 'usuario_scope', None)
+    if usuario is None or usuario.status is not STATUS_ATIVO:
+        return None
+    if _tipo_corresponde(usuario, TIPO_ALUNO):
+        return usuario if Aluno.objects.filter(usuario=usuario).exists() else None
+    if _tipo_corresponde(usuario, TIPO_PROFESSOR):
+        return usuario if Professor.objects.filter(usuario=usuario).exists() else None
+    if _tipo_corresponde(usuario, TIPO_GESTAO):
+        return usuario if Gestao.objects.filter(usuario=usuario).exists() else None
+    return None
+
+
+def _iniciais(nome):
+    return ''.join(parte[0] for parte in nome.split()[:2]).upper()
+
+
+@aluno_required
+def freq(request):
+    aluno = Aluno.objects.get(usuario=request.user.usuario_scope)
+    presencas = Presenca.objects.filter(
+        aluno=aluno,
+        status__in=(
+            STATUS_PRESENCA_PRESENTE,
+            STATUS_PRESENCA_ATRASO,
+            STATUS_PRESENCA_FALTA,
+        ),
+    )
+    total = presencas.count()
+    comparecimentos = presencas.filter(
+        status__in=(STATUS_PRESENCA_PRESENTE, STATUS_PRESENCA_ATRASO)
+    ).count()
+    percentual_geral = round(comparecimentos * 100 / total) if total else 0
+
+    por_disciplina = presencas.values(
+        'aula__alocacao__disciplina__id_disciplina',
+        'aula__alocacao__disciplina__nome',
+    ).annotate(
+        total=Count('pk'),
+        comparecimentos=Count(
+            'pk',
+            filter=Q(status__in=(STATUS_PRESENCA_PRESENTE, STATUS_PRESENCA_ATRASO)),
+        ),
+    ).order_by('aula__alocacao__disciplina__nome')
+    disciplinas = [
+        {
+            'nome': linha['aula__alocacao__disciplina__nome'],
+            'percentual': round(linha['comparecimentos'] * 100 / linha['total']),
+        }
+        for linha in por_disciplina
+    ]
+
+    hoje = timezone.localdate()
+    mes_atual = presencas.filter(
+        aula__data_aula__year=hoje.year,
+        aula__data_aula__month=hoje.month,
+    )
+    mes = {
+        'presencas': mes_atual.filter(status=STATUS_PRESENCA_PRESENTE).count(),
+        'faltas': mes_atual.filter(status=STATUS_PRESENCA_FALTA).count(),
+        'atrasos': mes_atual.filter(status=STATUS_PRESENCA_ATRASO).count(),
+    }
+    return render(
+        request,
+        'core/freq.html',
+        {
+            'geral': {'percentual': percentual_geral},
+            'disciplinas': disciplinas,
+            'mes': mes,
+            'meta': META_FREQUENCIA_PERCENTUAL,
+        },
+    )
+
+
+@aluno_required
+def avisos(request):
+    return render(
+        request,
+        'core/avisos.html',
+        {
+            'avisos': Aviso.objects.order_by('-publicado_em'),
+            'voltar': _rota_home(request.user.usuario_scope),
+        },
+    )
+
+
+@login_required(login_url='core:login')
+def config(request):
+    usuario = _usuario_scope_ativo(request)
+    if usuario is None:
+        messages.error(request, 'Acesso restrito a uma conta ativa do Scope.')
+        return redirect('core:login')
+
+    aluno = Aluno.objects.filter(usuario=usuario).first()
+    professor = Professor.objects.filter(usuario=usuario).first()
+    ident = f'RA: {aluno.ra}' if aluno else (
+        f'Registro: {professor.registro_funcional}' if professor else 'Gestão'
+    )
+    return render(
+        request,
+        'core/config.html',
+        {
+            'nome': usuario.nome,
+            'ident': ident,
+            'iniciais': _iniciais(usuario.nome),
+            'voltar': _rota_home(usuario),
+        },
+    )
+
+
+def _pagina_institucional(request, template):
+    usuario = _usuario_scope_ativo(request)
+    if usuario is None:
+        messages.error(request, 'Acesso restrito a uma conta ativa do Scope.')
+        return redirect('core:login')
+    return render(request, template, {'voltar': _rota_home(usuario)})
+
+
+@login_required(login_url='core:login')
+def sobre(request):
+    return _pagina_institucional(request, 'core/sobre.html')
+
+
+@login_required(login_url='core:login')
+def politica(request):
+    return _pagina_institucional(request, 'core/politica.html')
+
+
+@login_required(login_url='core:login')
+def termo(request):
+    return _pagina_institucional(request, 'core/termo.html')
+
+
+@aluno_required
+def loc(request):
+    if request.method == 'POST':
+        try:
+            latitude = Decimal(request.POST.get('lat', ''))
+            longitude = Decimal(request.POST.get('lon', ''))
+        except (InvalidOperation, TypeError, ValueError):
+            latitude = longitude = None
+
+        if (
+            latitude is None
+            or longitude is None
+            or not latitude.is_finite()
+            or not longitude.is_finite()
+            or not Decimal('-90') <= latitude <= Decimal('90')
+            or not Decimal('-180') <= longitude <= Decimal('180')
+        ):
+            request.session.pop(LOCALIZACAO_SESSAO, None)
+            messages.error(request, 'Localização inválida. Tente novamente.')
+            return render(request, 'core/loc.html', status=400)
+
+        request.session[LOCALIZACAO_SESSAO] = {
+            'latitude': str(latitude),
+            'longitude': str(longitude),
+            'confirmada_em': timezone.now().isoformat(),
+        }
+        return redirect('core:locok')
+    return render(request, 'core/loc.html')
+
+
+def _localizacao_valida(request):
+    dados = request.session.get(LOCALIZACAO_SESSAO)
+    if not isinstance(dados, dict):
+        return False
+    data_confirmacao = dados.get('confirmada_em')
+    if not isinstance(data_confirmacao, str):
+        return False
+    confirmada_em = parse_datetime(data_confirmacao)
+    if confirmada_em is None:
+        return False
+    if timezone.is_naive(confirmada_em):
+        confirmada_em = timezone.make_aware(confirmada_em)
+    idade = timezone.now() - confirmada_em
+    return timedelta(0) <= idade <= timedelta(minutes=VALIDADE_LOCALIZACAO_MINUTOS)
+
+
+@aluno_required
+def locok(request):
+    if not _localizacao_valida(request):
+        messages.error(request, 'Confirme sua localização para continuar.')
+        return redirect('core:loc')
+    return render(request, 'core/locok.html')
+
+
+@aluno_required
+def chat(request):
+    return render(
+        request,
+        'core/chat.html',
+        {
+            'nome': _nome_primeiro(request.user.usuario_scope),
+            'voltar': _rota_home(request.user.usuario_scope),
+        },
+    )
+
+
+def _normalizar_texto(texto):
+    sem_acentos = unicodedata.normalize('NFKD', texto)
+    return ''.join(caractere for caractere in sem_acentos if not unicodedata.combining(caractere)).casefold()
+
+
+@aluno_required
+@require_POST
+def chat_api(request):
+    try:
+        dados = json.loads(request.body)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return JsonResponse({'erro': 'Envie um JSON válido.'}, status=400)
+    if not isinstance(dados, dict) or not isinstance(dados.get('q'), str):
+        return JsonResponse({'erro': 'Informe a pergunta no campo q.'}, status=400)
+
+    pergunta = _normalizar_texto(dados['q'])
+    aluno = Aluno.objects.get(usuario=request.user.usuario_scope)
+    if 'frequ' in pergunta:
+        resposta = f'Sua frequência geral é {_percentual_frequencia(aluno)}%.'
+    elif 'aviso' in pergunta:
+        aviso = Aviso.objects.order_by('-publicado_em').first()
+        resposta = (
+            f'Último aviso: {aviso.titulo} ({timezone.localtime(aviso.publicado_em):%d/%m/%Y}).'
+            if aviso
+            else 'Ainda não há avisos.'
+        )
+    elif 'qr' in pergunta or 'presen' in pergunta:
+        resposta = 'Para registrar presença, leia o QR Code exibido pelo professor ou informe o token da aula.'
+    elif 'localiza' in pergunta:
+        resposta = 'Antes de registrar presença, toque em Confirmação de localização e permita o acesso ao GPS.'
+    else:
+        resposta = 'Posso ajudar com frequência, avisos e localização. Sobre qual assunto?'
+    return JsonResponse({'resposta': resposta})
+
+
+def _percentual_frequencia(aluno):
+    registros = Presenca.objects.filter(
+        aluno=aluno,
+        status__in=(
+            STATUS_PRESENCA_PRESENTE,
+            STATUS_PRESENCA_ATRASO,
+            STATUS_PRESENCA_FALTA,
+        ),
+    )
+    total = registros.count()
+    comparecimentos = registros.filter(
+        status__in=(STATUS_PRESENCA_PRESENTE, STATUS_PRESENCA_ATRASO)
+    ).count()
+    return round(comparecimentos * 100 / total) if total else 0
+
+
+@aluno_required
+def qr(request):
+    return render(request, 'core/qr.html')
+
+
+@aluno_required
+def token(request):
+    if request.method == 'POST':
+        messages.info(request, 'O registro de presença por token ainda não está conectado.')
+    return render(request, 'core/token.html')

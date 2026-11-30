@@ -1,7 +1,7 @@
 {% extends "core/base.html" %}
 {% block title %}Termo de uso – Scope{% endblock %}
 {% block content %}
-{% url 'core:config' as voltar %}{% include "core/partials/_back.html" with href=voltar %}
+{% url voltar as v %}{% include "core/partials/_back.html" with href=v %}
 <div class="doc">
   <h3>TERMO DE USO</h3>
   <p><b>1. Como funciona a presença.</b> A presença é validada pela leitura do QR Code exibido pelo professor e pela confirmação da localização via GPS.</p>

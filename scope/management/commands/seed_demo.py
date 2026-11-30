@@ -1,12 +1,36 @@
-from datetime import date, time
+from datetime import date, datetime, time, timedelta
 
 from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.utils import timezone
 
-from scope.constants import STATUS_ATIVO, TIPO_ALUNO, TIPO_PROFESSOR
-from scope.models import Aluno, Disciplina, Matricula, PeriodoLetivo, Professor, Turma, Turno, Usuario
+from scope.constants import (
+    METODO_PRESENCA_QR,
+    STATUS_ATIVO,
+    STATUS_PRESENCA_ATRASO,
+    STATUS_PRESENCA_FALTA,
+    STATUS_PRESENCA_PRESENTE,
+    TIPO_ALUNO,
+    TIPO_GESTAO,
+    TIPO_PROFESSOR,
+)
+from scope.models import (
+    Aluno,
+    AlocacaoProfessor,
+    Aula,
+    Aviso,
+    Cargo,
+    Disciplina,
+    Gestao,
+    Matricula,
+    PeriodoLetivo,
+    Presenca,
+    Professor,
+    Turma,
+    Turno,
+    Usuario,
+)
 
 
 class Command(BaseCommand):
@@ -42,6 +66,10 @@ class Command(BaseCommand):
                 nome='Matemática',
                 defaults={'carga_horaria': 80},
             )
+            disciplina_secundaria, _ = Disciplina.objects.get_or_create(
+                nome='Português',
+                defaults={'carga_horaria': 80},
+            )
 
             professor_auth = self._get_auth_user(
                 User,
@@ -60,11 +88,12 @@ class Command(BaseCommand):
                 },
             )
             self._link_auth_user(professor_usuario, professor_auth, TIPO_PROFESSOR)
-            Professor.objects.get_or_create(
+            professor, _ = Professor.objects.get_or_create(
                 usuario=professor_usuario,
                 defaults={'registro_funcional': 'PROF-DEMO-001'},
             )
 
+            aluno_com_senha = None
             ras_cadastro = []
             alunos = (
                 ('300000000001', 'aluno.demo1@scope.test', 'Aluno Demonstração 1', True),
@@ -98,6 +127,8 @@ class Command(BaseCommand):
                         'endereco': 'Endereço de demonstração',
                     },
                 )
+                if com_senha:
+                    aluno_com_senha = aluno
                 Matricula.objects.get_or_create(
                     aluno=aluno,
                     turma=turma,
@@ -105,6 +136,83 @@ class Command(BaseCommand):
                 )
                 if not com_senha and usuario.auth_user_id is None:
                     ras_cadastro.append(ra)
+
+            alocacoes = {}
+            for disciplina_aula in (disciplina, disciplina_secundaria):
+                alocacoes[disciplina_aula.pk], _ = AlocacaoProfessor.objects.get_or_create(
+                    professor=professor,
+                    turma=turma,
+                    disciplina=disciplina_aula,
+                    periodo=periodo,
+                )
+
+            hoje = timezone.localdate()
+            situacoes = (
+                [STATUS_PRESENCA_PRESENTE] * 14
+                + [STATUS_PRESENCA_FALTA] * 3
+                + [STATUS_PRESENCA_ATRASO] * 3
+            )
+            for indice, status in enumerate(situacoes):
+                data_aula = hoje - timedelta(days=indice + 1)
+                alocacao = alocacoes[
+                    disciplina.pk if indice % 2 == 0 else disciplina_secundaria.pk
+                ]
+                aula, _ = Aula.objects.get_or_create(
+                    alocacao=alocacao,
+                    data_aula=data_aula,
+                    hora_inicio=time(8, 0),
+                    defaults={
+                        'hora_fim': time(8, 50),
+                        'conteudo': 'Aula demonstrativa',
+                    },
+                )
+                Presenca.objects.get_or_create(
+                    aula=aula,
+                    aluno=aluno_com_senha,
+                    defaults={
+                        'status': status,
+                        'registrada_em': timezone.make_aware(
+                            datetime.combine(data_aula, time(8, 15))
+                        ),
+                        'metodo': METODO_PRESENCA_QR,
+                    },
+                )
+
+            cargo, _ = Cargo.objects.get_or_create(
+                nome_cargo='Coordenação demonstrativa',
+                setor='Gestão',
+            )
+            gestao_usuario, _ = Usuario.objects.get_or_create(
+                email='gestao.demo@scope.test',
+                defaults={
+                    'nome': 'Gestão Demonstração',
+                    'senha_hash': '',
+                    'telefone': '0000000000',
+                    'tipo_usuario': TIPO_GESTAO,
+                    'status': STATUS_ATIVO,
+                },
+            )
+            gestao_usuario.tipo_usuario = TIPO_GESTAO
+            gestao_usuario.status = STATUS_ATIVO
+            gestao_usuario.save(update_fields=['tipo_usuario', 'status'])
+            gestao, _ = Gestao.objects.get_or_create(
+                usuario=gestao_usuario,
+                defaults={'cargo': cargo},
+            )
+            avisos_demo = (
+                ('Calendário escolar', 'Consulte o calendário atualizado do período letivo.'),
+                ('Reunião de turma', 'A reunião da turma será realizada na próxima semana.'),
+                ('Lembrete de frequência', 'Acompanhe sua frequência pelo aplicativo Scope.'),
+            )
+            for dias_atras, (titulo, descricao) in enumerate(avisos_demo):
+                Aviso.objects.get_or_create(
+                    gestao=gestao,
+                    titulo=titulo,
+                    defaults={
+                        'descricao': descricao,
+                        'publicado_em': timezone.now() - timedelta(days=dias_atras),
+                    },
+                )
 
         self.stdout.write(self.style.SUCCESS('Dados de demonstração prontos.'))
         self.stdout.write(f'Professor: registro PROF-DEMO-001 | e-mail professor.demo@scope.test | senha {senha_professor}')

@@ -75,15 +75,22 @@ if (cf) {
     e.preventDefault();
     const v = cf.q.value.trim();
     if (!v) return;
+    const csrf = cf.querySelector('[name="csrfmiddlewaretoken"]');
+    if (!csrf) return add('Não foi possível validar o envio. Atualize a página e tente novamente.');
     add(v, 1);
     cf.q.value = '';
     try {
       const r = await fetch(cf.dataset.url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': cf.csrfmiddlewaretoken.value },
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          'X-CSRFToken': csrf.value
+        },
         body: JSON.stringify({ q: v })
       });
       const j = await r.json();
+      if (!r.ok) return add(j.erro || 'Não consegui responder agora.');
       add(j.resposta || 'Não consegui responder agora.');
     } catch (_) {
       add('Sem conexão com o servidor. Tente novamente.');
