@@ -30,6 +30,7 @@ urlpatterns = [
     path('professor/turmas/', views.turmas, name='turmas'),
     path('professor/turmas/<int:turma_id>/', views.lista, name='lista'),
     path('professor/turmas/<int:turma_id>/aula/nova/', views.aula_nova, name='aula_nova'),
+    path('professor/aulas/<int:aula_id>/presenca/<int:aluno_id>/', views.presenca_manual, name='presenca_manual'),
     path('professor/aulas/<int:aula_id>/qr/', views.aula_qr, name='aula_qr'),
     path('professor/aulas/<int:aula_id>/encerrar/', views.aula_encerrar, name='aula_encerrar'),
     path('professor/alunos/<int:aluno_id>/', views.perfil, name='perfil'),

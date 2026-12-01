@@ -1,5 +1,24 @@
 {% extends "core/base.html" %}
 {% block title %}Home do professor – Scope{% endblock %}
 {% block content %}
-<h1 class="t">{{ nome }}</h1>
+<div class="sp">Olá, {{ nome }}</div>
+<div class="rd">PAINEL DO PROFESSOR</div>
+<div class="card" style="margin-top:14px">
+  <div>Registro funcional: <b>{{ registro_funcional|default:"—" }}</b></div>
+  <div class="stats" style="margin-top:12px">
+    <div><b>{{ total_turmas }}</b>turmas</div>
+    <div><b>{{ aulas_abertas_hoje }}</b>aulas abertas hoje</div>
+  </div>
+</div>
+{% if aula_aberta %}
+  <div class="card" style="margin-top:12px">
+    <b>Aula aberta</b>
+    <p class="nota" style="margin:8px 0">{{ aula_aberta.aula.alocacao.turma.nome }} · {{ aula_aberta.aula.alocacao.disciplina.nome }}</p>
+    <a class="btn p" href="{% url 'core:lista' aula_aberta.aula.alocacao.turma.pk %}">Continuar aula</a>
+  </div>
+{% endif %}
+<div class="tl">
+  <a class="tile" href="{% url 'core:turmas' %}">Turmas</a>
+  <a class="tile" href="{% url 'core:turmas' %}">Frequência dos alunos</a>
+</div>
 {% endblock %}

@@ -23,7 +23,21 @@
   </div>
   <div class="sc" style="margin-top:0">
     {% for l in linhas %}
-      <a class="row {{ l.cor }}" href="{% url 'core:perfil' l.aluno.pk %}"><i class="dot"></i>{{ l.aluno.nome }}<span class="rot">{{ l.rotulo }}</span></a>
+      <div class="row {{ l.cor }}">
+        <i class="dot"></i>
+        <a href="{% url 'core:perfil' l.aluno.pk %}" style="flex:1;min-width:0;color:inherit;text-decoration:none">{{ l.aluno.usuario.nome }}</a>
+        <span class="rot">{{ l.rotulo }}</span>
+      </div>
+      <form method="post" action="{% url 'core:presenca_manual' aula.pk l.aluno.pk %}" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;width:100%;margin:-2px 0 10px">
+        {% csrf_token %}
+        <select class="in" name="status" required aria-label="Status de {{ l.aluno.usuario.nome }}" style="flex:1 1 160px;min-width:0;width:auto">
+          <option value="" disabled {% if not l.status %}selected{% endif %}>Alterar status</option>
+          <option value="P" {% if l.status == "P" %}selected{% endif %}>Presente</option>
+          <option value="A" {% if l.status == "A" %}selected{% endif %}>Atraso</option>
+          <option value="F" {% if l.status == "F" %}selected{% endif %}>Falta</option>
+        </select>
+        <button class="btn p" type="submit" style="flex:0 0 auto;width:auto;min-height:44px;margin:0;white-space:nowrap">Salvar</button>
+      </form>
     {% empty %}
       <p class="nota">Esta turma ainda não tem alunos.</p>
     {% endfor %}

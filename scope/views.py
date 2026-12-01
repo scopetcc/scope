@@ -13,7 +13,7 @@ from django.contrib.auth import authenticate, get_user_model, login as auth_logi
 from django.contrib.auth.decorators import login_required
 from django.db import IntegrityError, transaction
 from django.db.models import Count, F, Q
-from django.http import JsonResponse
+from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -300,10 +300,42 @@ def home(request):
 
 @professor_required
 def prof_home(request):
+    usuario = request.user.usuario_scope
+    professor = Professor.objects.filter(usuario=usuario).first()
+    if professor is None:
+        return render(
+            request,
+            'core/prof_home.html',
+            {
+                'nome': usuario.nome,
+                'registro_funcional': '',
+                'total_turmas': 0,
+                'aulas_abertas_hoje': 0,
+                'aula_aberta': None,
+            },
+        )
+    aulas_abertas = TokenChamada.objects.filter(
+        professor=professor,
+        ativo=True,
+        expira_em__gt=timezone.now(),
+        aula__data_aula=timezone.localdate(),
+        aula__alocacao__professor=professor,
+    ).select_related(
+        'aula__alocacao__turma',
+        'aula__alocacao__disciplina',
+    ).order_by('-gerado_em')
     return render(
         request,
         'core/prof_home.html',
-        {'nome': request.user.usuario_scope.nome},
+        {
+            'nome': request.user.usuario_scope.nome,
+            'registro_funcional': professor.registro_funcional,
+            'total_turmas': Turma.objects.filter(
+                alocacao_professor_set__professor=professor,
+            ).distinct().count(),
+            'aulas_abertas_hoje': aulas_abertas.count(),
+            'aula_aberta': aulas_abertas.first(),
+        },
     )
 
 
@@ -712,20 +744,26 @@ def turmas(request):
 
 
 def _turma_do_professor(turma_id, professor):
-    return get_object_or_404(
+    turma = get_object_or_404(
         Turma.objects.select_related('turno'),
         pk=turma_id,
-        alocacao_professor_set__professor=professor,
     )
+    if not AlocacaoProfessor.objects.filter(
+        turma_id=turma.pk,
+        professor=professor,
+    ).exists():
+        raise Http404
+    return turma
 
 
-def _aula_contexto(aula):
+def _aula_contexto(aula, aberta=True):
     aula.turma = aula.alocacao.turma
     aula.disciplina = aula.alocacao.disciplina
     aula.turma_id = aula.alocacao.turma_id
     aula.data = aula.data_aula
     aula.numero = 1
-    aula.aberta = True
+    aula.aberta = aberta
+    aula.tem_localizacao = aula.latitude is not None and aula.longitude is not None
     return aula
 
 
@@ -745,7 +783,21 @@ def lista(request, turma_id):
         '-gerado_em'
     ).first()
 
-    if chamada is None:
+    if chamada is not None:
+        aula = _aula_contexto(chamada.aula)
+    else:
+        aula = Aula.objects.filter(
+            alocacao__professor=professor,
+            alocacao__turma=turma,
+            data_aula=timezone.localdate(),
+        ).select_related('alocacao__disciplina', 'alocacao__turma').order_by(
+            '-hora_inicio',
+            '-pk',
+        ).first()
+        if aula is not None:
+            aula = _aula_contexto(aula, aberta=False)
+
+    if aula is None:
         return render(
             request,
             'core/lista.html',
@@ -764,7 +816,6 @@ def lista(request, turma_id):
             },
         )
 
-    aula = _aula_contexto(chamada.aula)
     matriculas = Matricula.objects.filter(turma=turma).select_related('aluno__usuario').order_by(
         'aluno__usuario__nome'
     )
@@ -794,7 +845,14 @@ def lista(request, turma_id):
         else:
             cor, rotulo = 'r', 'Falta'
             stats['faltas'] += 1
-        linhas.append({'aluno': matricula.aluno, 'cor': cor, 'rotulo': rotulo})
+        linhas.append(
+            {
+                'aluno': matricula.aluno,
+                'cor': cor,
+                'rotulo': rotulo,
+                'status': presenca.status if presenca else '',
+            }
+        )
 
     return render(
         request,
@@ -809,6 +867,46 @@ def lista(request, turma_id):
 
 
 @professor_required
+@require_POST
+def presenca_manual(request, aula_id, aluno_id):
+    professor = get_object_or_404(Professor, usuario=request.user.usuario_scope)
+    aula = get_object_or_404(
+        Aula.objects.select_related('alocacao__turma'),
+        pk=aula_id,
+        data_aula=timezone.localdate(),
+        alocacao__professor=professor,
+    )
+    aluno = get_object_or_404(
+        Aluno.objects.select_related('usuario'),
+        pk=aluno_id,
+        matricula_set__turma_id=aula.alocacao.turma_id,
+    )
+    rotulos = {
+        STATUS_PRESENCA_PRESENTE: 'presente',
+        STATUS_PRESENCA_ATRASO: 'atraso',
+        STATUS_PRESENCA_FALTA: 'falta',
+    }
+    status = request.POST.get('status')
+    if status not in rotulos:
+        messages.error(request, 'Selecione um status válido para a presença.')
+    else:
+        Presenca.objects.update_or_create(
+            aula=aula,
+            aluno=aluno,
+            defaults={
+                'status': status,
+                'registrada_em': timezone.now(),
+                'metodo': METODO_PRESENCA_MANUAL,
+            },
+        )
+        messages.success(
+            request,
+            f'Presença de {aluno.usuario.nome} atualizada para {rotulos[status]}.',
+        )
+    return redirect('core:lista', turma_id=aula.alocacao.turma_id)
+
+
+@professor_required
 def aula_nova(request, turma_id):
     professor = get_object_or_404(Professor, usuario=request.user.usuario_scope)
     turma = _turma_do_professor(turma_id, professor)
@@ -820,11 +918,13 @@ def aula_nova(request, turma_id):
     if request.method == 'POST' and form.is_valid():
         inicio = timezone.localtime().time().replace(second=0, microsecond=0)
         fim_datetime = datetime.combine(timezone.localdate(), inicio) + timedelta(minutes=50)
-        alocacao = AlocacaoProfessor.objects.get(
+        alocacao = AlocacaoProfessor.objects.filter(
             professor=professor,
             turma=turma,
             disciplina=form.cleaned_data['disciplina'],
-        )
+        ).order_by('-periodo__data_inicio', '-pk').first()
+        if alocacao is None:
+            raise Http404
         with transaction.atomic():
             aula = Aula.objects.create(
                 alocacao=alocacao,
@@ -832,7 +932,9 @@ def aula_nova(request, turma_id):
                 hora_inicio=inicio,
                 hora_fim=fim_datetime.time(),
                 conteudo='Aula',
-                raio_metros=RAIO_PADRAO_METROS,
+                latitude=form.cleaned_data['latitude'],
+                longitude=form.cleaned_data['longitude'],
+                raio_metros=form.cleaned_data['raio_metros'],
             )
             chamada, _ = criar_token_chamada(aula, professor)
         return redirect('core:aula_qr', aula_id=aula.pk)

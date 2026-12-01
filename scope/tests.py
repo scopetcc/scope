@@ -1,4 +1,5 @@
 from datetime import date, time, timedelta
+from decimal import Decimal
 from io import StringIO
 import secrets
 
@@ -21,12 +22,14 @@ from .views import LOCALIZACAO_SESSAO
 from .models import (
     Aluno,
     AlocacaoProfessor,
+    Avaliacao,
     Aula,
     Aviso,
     Cargo,
     Disciplina,
     Gestao,
     Matricula,
+    Nota,
     PeriodoLetivo,
     Presenca,
     Professor,
@@ -174,6 +177,11 @@ class AutenticacaoTest(TestCase):
         self.assertEqual(Usuario.objects.count(), 5)
         self.assertEqual(Aluno.objects.count(), 3)
         self.assertEqual(Matricula.objects.count(), 3)
+        self.assertEqual(Turno.objects.count(), 1)
+        self.assertEqual(Turma.objects.count(), 1)
+        self.assertEqual(PeriodoLetivo.objects.count(), 1)
+        self.assertEqual(Disciplina.objects.count(), 2)
+        self.assertEqual(AlocacaoProfessor.objects.count(), 2)
         self.assertEqual(get_user_model().objects.count(), 2)
         self.assertEqual(Aula.objects.count(), 20)
         self.assertEqual(Presenca.objects.count(), 20)
@@ -182,6 +190,13 @@ class AutenticacaoTest(TestCase):
         self.assertEqual(Presenca.objects.filter(status=STATUS_PRESENCA_FALTA).count(), 3)
         self.assertEqual(Presenca.objects.filter(status=STATUS_PRESENCA_ATRASO).count(), 3)
         self.assertRegex(saida.getvalue(), r'Professor: registro PROF-DEMO-001 \| e-mail .* \| senha .+')
+        professor = Professor.objects.get(registro_funcional='PROF-DEMO-001')
+        turma = Turma.objects.get(nome='3ºD', ano_letivo=timezone.localdate().year)
+        self.assertEqual(
+            AlocacaoProfessor.objects.filter(professor=professor, turma=turma).count(),
+            2,
+        )
+        self.assertEqual(Matricula.objects.filter(turma=turma).count(), 3)
 
 
 class TelasAlunoTest(TestCase):
@@ -596,3 +611,333 @@ class ChamadaPresencaTest(TestCase):
         self.client.force_login(self.prof_auth)
         professor_em_tela_aluno = self.client.get(reverse('core:freq'))
         self.assertEqual(professor_em_tela_aluno.status_code, 302)
+
+    def test_lista_aceita_turmas_parecidas_com_multiplas_alocacoes(self):
+        turma_parecida = Turma.objects.create(
+            turno=self.turno,
+            nome=self.turma.nome,
+            ano_letivo=self.turma.ano_letivo,
+            capacidade=30,
+            status='ativa',
+        )
+        outra_disciplina = Disciplina.objects.create(
+            nome='Biologia Chamada',
+            carga_horaria=60,
+        )
+        AlocacaoProfessor.objects.create(
+            professor=self.professor,
+            turma=self.turma,
+            disciplina=outra_disciplina,
+            periodo=self.periodo,
+        )
+        AlocacaoProfessor.objects.create(
+            professor=self.professor,
+            turma=turma_parecida,
+            disciplina=outra_disciplina,
+            periodo=self.periodo,
+        )
+        self.client.force_login(self.prof_auth)
+
+        resposta = self.client.get(
+            reverse('core:lista', args=[self.turma.pk])
+        )
+
+        self.assertEqual(resposta.status_code, 200)
+        self.assertEqual(resposta.context['turma'].pk, self.turma.pk)
+
+    def test_aula_nova_escolhe_alocacao_deterministica_entre_periodos(self):
+        outro_periodo = PeriodoLetivo.objects.create(
+            nome='Período posterior',
+            ano_letivo=self.periodo.ano_letivo,
+            data_inicio=self.periodo.data_inicio + timedelta(days=1),
+            data_fim=self.periodo.data_fim,
+            status='ativo',
+        )
+        AlocacaoProfessor.objects.create(
+            professor=self.professor,
+            turma=self.turma,
+            disciplina=self.disciplina,
+            periodo=outro_periodo,
+        )
+        self.client.force_login(self.prof_auth)
+
+        resposta = self.client.post(
+            reverse('core:aula_nova', args=[self.turma.pk]),
+            {'disciplina': self.disciplina.pk, 'raio_metros': '150'},
+        )
+
+        self.assertEqual(resposta.status_code, 302)
+        aula_criada = Aula.objects.exclude(pk=self.aula.pk).get()
+        self.assertEqual(aula_criada.alocacao.periodo_id, outro_periodo.pk)
+
+    def test_dedup_turmas_lista_sem_alterar_e_mescla_com_apply(self):
+        duplicada = Turma.objects.create(
+            turno=self.turno,
+            nome=self.turma.nome,
+            ano_letivo=self.turma.ano_letivo,
+            capacidade=30,
+            status='ativa',
+        )
+        matricula_conflitante = self.matricular(self.aluno, duplicada)
+
+        outro_usuario = Usuario.objects.create(
+            nome='Aluno adicional',
+            email='aluno.adicional@scope.test',
+            senha_hash='',
+            telefone='0000000000',
+            tipo_usuario='aluno',
+            status=True,
+        )
+        outro_aluno = Aluno.objects.create(
+            usuario=outro_usuario,
+            ra='400000000099',
+            cpf='80000000099',
+            data_nascimento=date(2008, 1, 2),
+            endereco='Endereço de teste',
+        )
+        matricula_movel = self.matricular(outro_aluno, duplicada)
+
+        alocacao_duplicada = AlocacaoProfessor.objects.create(
+            professor=self.professor,
+            turma=duplicada,
+            disciplina=self.disciplina,
+            periodo=self.periodo,
+        )
+        aula_movel = Aula.objects.create(
+            alocacao=alocacao_duplicada,
+            data_aula=timezone.localdate() - timedelta(days=1),
+            hora_inicio=time(9, 0),
+            hora_fim=time(9, 50),
+            conteudo='Aula que deve ser preservada',
+        )
+        avaliacao_movel = Avaliacao.objects.create(
+            alocacao=alocacao_duplicada,
+            periodo=self.periodo,
+            titulo='Avaliação preservada',
+            tipo='prova',
+            valor_maximo=Decimal('10.00'),
+            data_avaliacao=timezone.localdate(),
+        )
+        nota = Nota.objects.create(
+            avaliacao=avaliacao_movel,
+            aluno=outro_aluno,
+            nota=Decimal('9.00'),
+            lancada_em=self.agora,
+        )
+
+        saida = StringIO()
+        call_command('dedup_turmas', stdout=saida)
+
+        self.assertTrue(Turma.objects.filter(pk=duplicada.pk).exists())
+        self.assertTrue(Matricula.objects.filter(pk=matricula_movel.pk).exists())
+        self.assertTrue(AlocacaoProfessor.objects.filter(pk=alocacao_duplicada.pk).exists())
+        self.assertIn(str(duplicada.pk), saida.getvalue())
+
+        call_command('dedup_turmas', apply=True, stdout=StringIO())
+
+        self.assertFalse(Turma.objects.filter(pk=duplicada.pk).exists())
+        self.assertFalse(Matricula.objects.filter(pk=matricula_conflitante.pk).exists())
+        self.assertEqual(
+            Matricula.objects.filter(aluno=self.aluno, turma=self.turma).count(),
+            1,
+        )
+        self.assertTrue(Matricula.objects.filter(pk=matricula_movel.pk, turma=self.turma).exists())
+        self.assertEqual(
+            AlocacaoProfessor.objects.filter(
+                turma=self.turma,
+                professor=self.professor,
+                disciplina=self.disciplina,
+                periodo=self.periodo,
+            ).count(),
+            1,
+        )
+        aula_movel.refresh_from_db()
+        avaliacao_movel.refresh_from_db()
+        self.assertEqual(aula_movel.alocacao_id, self.alocacao.pk)
+        self.assertEqual(avaliacao_movel.alocacao_id, self.alocacao.pk)
+        self.assertTrue(Nota.objects.filter(pk=nota.pk).exists())
+
+    def test_home_professor_mostra_dados_e_aula_aberta(self):
+        self.client.force_login(self.prof_auth)
+
+        resposta = self.client.get(reverse('core:prof_home'))
+
+        self.assertEqual(resposta.status_code, 200)
+        self.assertContains(resposta, self.prof_usuario.nome)
+        self.assertContains(resposta, self.professor.registro_funcional)
+        self.assertEqual(resposta.context['total_turmas'], 1)
+        self.assertEqual(resposta.context['aulas_abertas_hoje'], 1)
+        self.assertEqual(resposta.context['aula_aberta'].aula_id, self.aula.pk)
+        self.assertContains(resposta, 'Continuar aula')
+        self.assertContains(resposta, 'Frequência dos alunos')
+        self.assertNotContains(resposta, 'Chat')
+
+    def test_aula_nova_salva_localizacao_e_raio(self):
+        self.client.force_login(self.prof_auth)
+
+        resposta = self.client.post(
+            reverse('core:aula_nova', args=[self.turma.pk]),
+            {
+                'disciplina': self.disciplina.pk,
+                'latitude': '-23.55',
+                'longitude': '-46.63',
+                'raio_metros': '220',
+            },
+        )
+
+        aula = Aula.objects.exclude(pk=self.aula.pk).get()
+        self.assertRedirects(
+            resposta,
+            reverse('core:aula_qr', args=[aula.pk]),
+        )
+        self.assertEqual(aula.latitude, -23.55)
+        self.assertEqual(aula.longitude, -46.63)
+        self.assertEqual(aula.raio_metros, 220)
+
+    def test_aula_nova_opcoes_enviam_pk_da_disciplina(self):
+        self.client.force_login(self.prof_auth)
+
+        resposta = self.client.get(
+            reverse('core:aula_nova', args=[self.turma.pk])
+        )
+
+        self.assertEqual(resposta.status_code, 200)
+        self.assertIn(
+            f'<option value="{self.disciplina.pk}"',
+            resposta.content.decode(),
+        )
+
+    def test_aula_nova_sem_localizacao_usa_raio_padrao_e_avisa_no_qr(self):
+        self.client.force_login(self.prof_auth)
+        tela = self.client.get(reverse('core:aula_nova', args=[self.turma.pk]))
+        self.assertEqual(tela.context['form']['raio_metros'].value(), 150)
+
+        resposta = self.client.post(
+            reverse('core:aula_nova', args=[self.turma.pk]),
+            {'disciplina': self.disciplina.pk, 'raio_metros': '150'},
+        )
+
+        aula = Aula.objects.exclude(pk=self.aula.pk).get()
+        self.assertRedirects(
+            resposta,
+            reverse('core:aula_qr', args=[aula.pk]),
+        )
+        self.assertIsNone(aula.latitude)
+        self.assertIsNone(aula.longitude)
+        self.assertEqual(aula.raio_metros, 150)
+        self.assertContains(
+            self.client.get(reverse('core:aula_qr', args=[aula.pk])),
+            'a distância do aluno não será conferida',
+        )
+
+    def test_aula_nova_rejeita_localizacao_invalida(self):
+        self.client.force_login(self.prof_auth)
+        total_aulas = Aula.objects.count()
+
+        resposta = self.client.post(
+            reverse('core:aula_nova', args=[self.turma.pk]),
+            {
+                'disciplina': self.disciplina.pk,
+                'latitude': '91',
+                'longitude': '0',
+                'raio_metros': '150',
+            },
+        )
+
+        self.assertEqual(resposta.status_code, 200)
+        self.assertIn('latitude', resposta.context['form'].errors)
+        self.assertContains(
+            resposta,
+            f'value="{self.disciplina.pk}" selected',
+        )
+        self.assertEqual(Aula.objects.count(), total_aulas)
+
+    def test_aula_nova_rejeita_disciplina_nao_alocada_ao_professor(self):
+        self.client.force_login(self.prof_auth)
+        disciplina_alheia = Disciplina.objects.create(
+            nome='Disciplina não alocada',
+            carga_horaria=60,
+        )
+        total_aulas = Aula.objects.count()
+
+        resposta = self.client.post(
+            reverse('core:aula_nova', args=[self.turma.pk]),
+            {'disciplina': disciplina_alheia.pk, 'raio_metros': '150'},
+        )
+
+        self.assertEqual(resposta.status_code, 200)
+        self.assertIn('disciplina', resposta.context['form'].errors)
+        self.assertEqual(Aula.objects.count(), total_aulas)
+
+    def test_marcacao_manual_cria_e_atualiza_presenca_apos_encerrar(self):
+        self.client.force_login(self.prof_auth)
+        url = reverse(
+            'core:presenca_manual',
+            args=[self.aula.pk, self.aluno.pk],
+        )
+
+        primeira = self.client.post(url, {'status': STATUS_PRESENCA_PRESENTE})
+        self.assertRedirects(primeira, reverse('core:lista', args=[self.turma.pk]))
+        presenca = Presenca.objects.get(aula=self.aula, aluno=self.aluno)
+        self.assertEqual(presenca.status, STATUS_PRESENCA_PRESENTE)
+        self.assertEqual(presenca.metodo, METODO_PRESENCA_MANUAL)
+
+        self.client.post(reverse('core:aula_encerrar', args=[self.aula.pk]))
+        resposta = self.client.post(url, {'status': STATUS_PRESENCA_ATRASO}, follow=True)
+
+        presenca.refresh_from_db()
+        self.assertEqual(resposta.status_code, 200)
+        self.assertEqual(presenca.status, STATUS_PRESENCA_ATRASO)
+        self.assertEqual(presenca.metodo, METODO_PRESENCA_MANUAL)
+        self.assertContains(resposta, 'atraso')
+
+    def test_aluno_nao_acessa_rotas_do_professor_para_aula(self):
+        respostas = (
+            self.client.get(reverse('core:prof_home')),
+            self.client.get(reverse('core:aula_nova', args=[self.turma.pk])),
+            self.client.post(
+                reverse(
+                    'core:presenca_manual',
+                    args=[self.aula.pk, self.aluno.pk],
+                ),
+                {'status': STATUS_PRESENCA_PRESENTE},
+            ),
+        )
+
+        self.assertTrue(all(resposta.status_code == 302 for resposta in respostas))
+        self.assertFalse(
+            Presenca.objects.filter(aula=self.aula, aluno=self.aluno).exists()
+        )
+
+    def test_outro_professor_nao_altera_presenca_da_aula(self):
+        outra_auth = get_user_model().objects.create_user(
+            username='outro-professor',
+            password=secrets.token_urlsafe(12),
+        )
+        outro_usuario = Usuario.objects.create(
+            auth_user=outra_auth,
+            nome='Outro Professor',
+            email='outro.professor@scope.test',
+            senha_hash=outra_auth.password,
+            telefone='0000000000',
+            tipo_usuario='professor',
+            status=True,
+        )
+        Professor.objects.create(
+            usuario=outro_usuario,
+            registro_funcional='OUTRO-PROF',
+        )
+        self.client.force_login(outra_auth)
+
+        resposta = self.client.post(
+            reverse(
+                'core:presenca_manual',
+                args=[self.aula.pk, self.aluno.pk],
+            ),
+            {'status': STATUS_PRESENCA_PRESENTE},
+        )
+
+        self.assertEqual(resposta.status_code, 404)
+        self.assertFalse(
+            Presenca.objects.filter(aula=self.aula, aluno=self.aluno).exists()
+        )

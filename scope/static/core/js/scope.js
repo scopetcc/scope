@@ -61,6 +61,29 @@ if (btnLoc) {
   });
 }
 
+// ---- Usar o GPS como localização da sala -------------------------------------
+const btnSalaLoc = $('#btn-sala-localizacao');
+if (btnSalaLoc) {
+  btnSalaLoc.addEventListener('click', () => {
+    if (!navigator.geolocation) return say('Seu navegador não permite obter a localização');
+    btnSalaLoc.disabled = true;
+    say('Obtendo localização da sala…');
+    navigator.geolocation.getCurrentPosition(
+      pos => {
+        $('#id_latitude').value = pos.coords.latitude;
+        $('#id_longitude').value = pos.coords.longitude;
+        btnSalaLoc.disabled = false;
+        say('Localização da sala preenchida.');
+      },
+      () => {
+        btnSalaLoc.disabled = false;
+        say('Permita o acesso à localização para continuar');
+      },
+      { enableHighAccuracy: true, timeout: 15000 }
+    );
+  });
+}
+
 // ---- Chat (envia a pergunta ao Django e mostra a resposta) -------------------
 const cf = $('#cf');
 function add(t, u) {

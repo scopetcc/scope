@@ -6,5 +6,10 @@
 <div class="qrbox">{{ svg }}</div>
 <p class="tokentxt">{{ token }}</p>
 <p class="nota">{{ aula.turma.nome }} · {{ aula.disciplina }} · {{ aula.numero }}ª aula</p>
+{% if aula.tem_localizacao %}
+  <p class="nota">Local da sala definido · raio de {{ aula.raio_metros }} m.</p>
+{% else %}
+  <p class="nota">Sem localização da sala: a distância do aluno não será conferida.</p>
+{% endif %}
 <div class="acoes"><a class="btn p" href="{% url 'core:lista' aula.turma.pk %}">Ver lista de presença</a></div>
 {% endblock %}
