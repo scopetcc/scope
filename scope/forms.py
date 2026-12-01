@@ -1,4 +1,5 @@
 from django import forms
+from .models import Disciplina
 
 
 class LoginAlunoForm(forms.Form):
@@ -31,3 +32,16 @@ class CadastroAlunoForm(forms.Form):
         if senha and confirmar and senha != confirmar:
             self.add_error('confirmar', 'A confirmação da senha não confere.')
         return dados
+
+
+class AulaNovaForm(forms.Form):
+    disciplina = forms.ModelChoiceField(
+        queryset=Disciplina.objects.none(),
+        empty_label='Disciplina',
+    )
+
+    def __init__(self, *args, disciplinas, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['disciplina'].queryset = Disciplina.objects.filter(
+            pk__in=disciplinas
+        ).order_by('nome')

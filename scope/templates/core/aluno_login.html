@@ -5,6 +5,7 @@
 <h1 class="t">ALUNO</h1>
 <form class="fs" method="post" novalidate>
   {% csrf_token %}
+  <input type="hidden" name="next" value="{{ next }}">
   <div class="f">
     <input class="in" name="ra" inputmode="numeric" placeholder="RA + dígito" autocomplete="username"
            value="{{ form.ra.value|default_if_none:'' }}" {% if form.ra.errors %}aria-invalid="true"{% endif %}>

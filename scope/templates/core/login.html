@@ -4,7 +4,7 @@
 {% if user.is_authenticated %}{% include "core/partials/_gear.html" %}{% endif %}
 <h1 class="t">LOGIN</h1>
 <div class="f" style="margin-top:130px">
-  <a class="op" href="{% url 'core:aluno_login' %}"><svg><use href="#i-id"/></svg><span style="text-align:center">Aluno</span></a>
+  <a class="op" href="{% url 'core:aluno_login' %}{% if next %}?next={{ next|urlencode }}{% endif %}"><svg><use href="#i-id"/></svg><span style="text-align:center">Aluno</span></a>
   <a class="op" href="{% url 'core:prof_login' %}">
     <svg><use href="#i-group"/></svg><span>Professores e gestão</span><small>Acesso<br>restrito</small>
   </a>

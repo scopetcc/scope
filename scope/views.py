@@ -1,22 +1,32 @@
 import json
+import re
 import unicodedata
+from datetime import datetime, timedelta
+from io import BytesIO
 from functools import wraps
-from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 
+import qrcode
+import qrcode.image.svg
 from django.contrib import messages
 from django.contrib.auth import authenticate, get_user_model, login as auth_login, logout as auth_logout
 from django.contrib.auth.decorators import login_required
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Q
+from django.db.models import Count, F, Q
 from django.http import JsonResponse
-from django.shortcuts import redirect, render
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
+from django.utils.http import url_has_allowed_host_and_scheme
+from django.utils.safestring import mark_safe
 from django.views.decorators.http import require_POST
 
 from .constants import (
     META_FREQUENCIA_PERCENTUAL,
+    METODO_PRESENCA_MANUAL,
+    METODO_PRESENCA_QR,
+    RAIO_PADRAO_METROS,
     STATUS_ATIVO,
     STATUS_PRESENCA_ATRASO,
     STATUS_PRESENCA_FALTA,
@@ -25,12 +35,31 @@ from .constants import (
     TIPO_GESTAO,
     TIPO_PROFESSOR,
     VALIDADE_LOCALIZACAO_MINUTOS,
+    VALIDADE_TOKEN_MINUTOS,
+    TOLERANCIA_ATRASO_MINUTOS,
 )
-from .forms import CadastroAlunoForm, LoginAlunoForm, LoginProfessorForm
-from .models import Aluno, Aviso, Gestao, Presenca, Professor, TentativaLogin, Usuario
+from .forms import AulaNovaForm, CadastroAlunoForm, LoginAlunoForm, LoginProfessorForm
+from .models import (
+    Aluno,
+    AlocacaoProfessor,
+    Aula,
+    Aviso,
+    Gestao,
+    Matricula,
+    Presenca,
+    Professor,
+    TentativaLogin,
+    TokenChamada,
+    Turma,
+    Turno,
+    Usuario,
+)
+from .services import criar_token_chamada, token_corresponde, token_para_exibicao
+from .utils import distancia_haversine_metros
 
 
 LOCALIZACAO_SESSAO = 'scope_localizacao_confirmada'
+NOME_TOKEN_PADRAO = re.compile(r'^[0-9A-Z]{6}$')
 
 
 def _tipo_corresponde(usuario, tipo):
@@ -117,12 +146,24 @@ def splash(request):
     return render(request, 'core/splash.html')
 
 
+def _next_seguro(request):
+    destino = request.POST.get('next') or request.GET.get('next', '')
+    if destino and url_has_allowed_host_and_scheme(
+        destino,
+        allowed_hosts={request.get_host()},
+        require_https=request.is_secure(),
+    ):
+        return destino
+    return ''
+
+
 def login(request):
-    return render(request, 'core/login.html')
+    return render(request, 'core/login.html', {'next': _next_seguro(request)})
 
 
 def aluno_login(request):
     form = LoginAlunoForm(request.POST or None)
+    proximo = _next_seguro(request)
     if request.method == 'POST':
         identificador = request.POST.get('ra', '')
         aluno = _aluno_por_ra(identificador)
@@ -151,7 +192,7 @@ def aluno_login(request):
             )
             if sucesso:
                 auth_login(request, autenticado)
-                return redirect('core:home')
+                return redirect(proximo or 'core:home')
             messages.error(request, 'RA ou senha inválidos, ou conta inativa.')
         else:
             _registrar_tentativa(
@@ -161,7 +202,7 @@ def aluno_login(request):
                 aluno.usuario if aluno else None,
             )
             messages.error(request, 'Verifique o RA e a senha informados.')
-    return render(request, 'core/aluno_login.html', {'form': form})
+    return render(request, 'core/aluno_login.html', {'form': form, 'next': proximo})
 
 
 def prof_login(request):
@@ -441,19 +482,40 @@ def loc(request):
 
 
 def _localizacao_valida(request):
+    return _dados_localizacao(request, permitir_limite=True) is not None
+
+
+def _dados_localizacao(request, permitir_limite=False):
     dados = request.session.get(LOCALIZACAO_SESSAO)
     if not isinstance(dados, dict):
-        return False
+        return None
     data_confirmacao = dados.get('confirmada_em')
     if not isinstance(data_confirmacao, str):
-        return False
+        return None
     confirmada_em = parse_datetime(data_confirmacao)
     if confirmada_em is None:
-        return False
+        return None
     if timezone.is_naive(confirmada_em):
         confirmada_em = timezone.make_aware(confirmada_em)
     idade = timezone.now() - confirmada_em
-    return timedelta(0) <= idade <= timedelta(minutes=VALIDADE_LOCALIZACAO_MINUTOS)
+    limite = timedelta(minutes=VALIDADE_LOCALIZACAO_MINUTOS)
+    dentro_do_prazo = (
+        timedelta(0) <= idade <= limite
+        if permitir_limite
+        else timedelta(0) <= idade < limite
+    )
+    try:
+        latitude = float(dados['latitude'])
+        longitude = float(dados['longitude'])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if (
+        not dentro_do_prazo
+        or not -90 <= latitude <= 90
+        or not -180 <= longitude <= 180
+    ):
+        return None
+    return {'latitude': latitude, 'longitude': longitude}
 
 
 @aluno_required
@@ -534,6 +596,349 @@ def qr(request):
 
 @aluno_required
 def token(request):
+    form = {'nome': request.user.usuario_scope.nome, 'token': request.GET.get('token', '').strip().upper()}
     if request.method == 'POST':
-        messages.info(request, 'O registro de presença por token ainda não está conectado.')
-    return render(request, 'core/token.html')
+        nome_informado = request.POST.get('nome', '').strip()
+        token_informado = request.POST.get('token', '').strip().upper()
+        aluno = Aluno.objects.select_related('usuario').get(usuario=request.user.usuario_scope)
+        if _normalizar_nome(nome_informado) != _normalizar_nome(aluno.usuario.nome):
+            messages.error(request, 'O nome informado não corresponde ao cadastro.')
+            form = {'nome': nome_informado, 'token': token_informado}
+            return render(request, 'core/token.html', {'form': form})
+
+        agora = timezone.now()
+        hoje = timezone.localdate()
+        chamadas = TokenChamada.objects.select_related(
+            'aula__alocacao__turma',
+            'aula__alocacao__professor',
+        ).filter(
+            ativo=True,
+            expira_em__gt=agora,
+            gerado_em__gte=agora - timedelta(minutes=VALIDADE_TOKEN_MINUTOS),
+            gerado_em__lte=agora,
+            aula__data_aula=hoje,
+            aula__alocacao__turma__matricula_set__aluno=aluno,
+            professor_id=F('aula__alocacao__professor_id'),
+        ).distinct()
+        chamada = next(
+            (registro for registro in chamadas if token_corresponde(registro, token_informado)),
+            None,
+        )
+        if chamada is None:
+            messages.error(request, 'Token inválido, expirado ou não pertence a uma aula da sua turma.')
+            form = {'nome': nome_informado, 'token': token_informado}
+            return render(request, 'core/token.html', {'form': form})
+
+        localizacao = _dados_localizacao(request)
+        if localizacao is None:
+            messages.error(request, 'Confirme sua localização novamente antes de registrar presença.')
+            form = {'nome': nome_informado, 'token': token_informado}
+            return render(request, 'core/token.html', {'form': form})
+
+        aula = chamada.aula
+        if aula.latitude is not None and aula.longitude is not None:
+            distancia = distancia_haversine_metros(
+                localizacao['latitude'],
+                localizacao['longitude'],
+                aula.latitude,
+                aula.longitude,
+            )
+            if distancia > aula.raio_metros:
+                messages.error(request, 'Você está fora do raio permitido para esta aula.')
+                form = {'nome': nome_informado, 'token': token_informado}
+                return render(request, 'core/token.html', {'form': form})
+
+        if Presenca.objects.filter(aula=aula, aluno=aluno).exists():
+            messages.error(request, 'Sua presença nesta aula já foi registrada.')
+            form = {'nome': nome_informado, 'token': token_informado}
+            return render(request, 'core/token.html', {'form': form})
+
+        status = (
+            STATUS_PRESENCA_ATRASO
+            if agora > chamada.gerado_em + timedelta(minutes=TOLERANCIA_ATRASO_MINUTOS)
+            else STATUS_PRESENCA_PRESENTE
+        )
+        try:
+            with transaction.atomic():
+                Presenca.objects.create(
+                    aula=aula,
+                    aluno=aluno,
+                    status=status,
+                    registrada_em=agora,
+                    metodo=METODO_PRESENCA_QR,
+                    latitude=localizacao['latitude'],
+                    longitude=localizacao['longitude'],
+                )
+        except IntegrityError:
+            messages.error(request, 'Sua presença nesta aula já foi registrada.')
+            form = {'nome': nome_informado, 'token': token_informado}
+            return render(request, 'core/token.html', {'form': form})
+        return redirect('core:presenca_ok')
+
+    return render(request, 'core/token.html', {'form': form})
+
+
+def _normalizar_nome(nome):
+    normalizado = unicodedata.normalize('NFKD', nome)
+    sem_acentos = ''.join(
+        caractere for caractere in normalizado
+        if not unicodedata.combining(caractere)
+    )
+    return ' '.join(sem_acentos.casefold().split())
+
+
+@aluno_required
+def presenca_ok(request):
+    return render(request, 'core/presenca_ok.html')
+
+
+@professor_required
+def turmas(request):
+    professor = get_object_or_404(Professor, usuario=request.user.usuario_scope)
+    turnos = Turno.objects.filter(
+        turma_set__alocacao_professor_set__professor=professor
+    ).distinct().order_by('nome')
+    grupos = [
+        {
+            'nome': turno.nome,
+            'turmas': Turma.objects.filter(
+                turno=turno,
+                alocacao_professor_set__professor=professor,
+            ).distinct().order_by('nome'),
+        }
+        for turno in turnos
+    ]
+    return render(request, 'core/turmas.html', {'grupos': grupos})
+
+
+def _turma_do_professor(turma_id, professor):
+    return get_object_or_404(
+        Turma.objects.select_related('turno'),
+        pk=turma_id,
+        alocacao_professor_set__professor=professor,
+    )
+
+
+def _aula_contexto(aula):
+    aula.turma = aula.alocacao.turma
+    aula.disciplina = aula.alocacao.disciplina
+    aula.turma_id = aula.alocacao.turma_id
+    aula.data = aula.data_aula
+    aula.numero = 1
+    aula.aberta = True
+    return aula
+
+
+@professor_required
+def lista(request, turma_id):
+    professor = get_object_or_404(Professor, usuario=request.user.usuario_scope)
+    turma = _turma_do_professor(turma_id, professor)
+    agora = timezone.now()
+    chamada = TokenChamada.objects.filter(
+        professor=professor,
+        ativo=True,
+        expira_em__gt=agora,
+        aula__data_aula=timezone.localdate(),
+        aula__alocacao__turma=turma,
+        aula__alocacao__professor=professor,
+    ).select_related('aula__alocacao__disciplina', 'aula__alocacao__turma').order_by(
+        '-gerado_em'
+    ).first()
+
+    if chamada is None:
+        return render(
+            request,
+            'core/lista.html',
+            {'turma': turma, 'hoje': timezone.localdate()},
+        )
+
+    aula = _aula_contexto(chamada.aula)
+    matriculas = Matricula.objects.filter(turma=turma).select_related('aluno__usuario').order_by(
+        'aluno__usuario__nome'
+    )
+    presencas = {
+        presenca.aluno_id: presenca
+        for presenca in Presenca.objects.filter(aula=aula)
+    }
+    linhas = []
+    stats = {
+        'alunos': matriculas.count(),
+        'presentes': 0,
+        'atrasos': 0,
+        'faltas': 0,
+        'pendentes': 0,
+    }
+    for matricula in matriculas:
+        presenca = presencas.get(matricula.aluno_id)
+        if presenca is None:
+            cor, rotulo = 'y', 'Pendente'
+            stats['pendentes'] += 1
+        elif presenca.status == STATUS_PRESENCA_PRESENTE:
+            cor, rotulo = 'g', 'Presente'
+            stats['presentes'] += 1
+        elif presenca.status == STATUS_PRESENCA_ATRASO:
+            cor, rotulo = 'y', 'Atraso'
+            stats['atrasos'] += 1
+        else:
+            cor, rotulo = 'r', 'Falta'
+            stats['faltas'] += 1
+        linhas.append({'aluno': matricula.aluno, 'cor': cor, 'rotulo': rotulo})
+
+    return render(
+        request,
+        'core/lista.html',
+        {
+            'turma': turma,
+            'aula': aula,
+            'linhas': linhas,
+            'stats': stats,
+        },
+    )
+
+
+@professor_required
+def aula_nova(request, turma_id):
+    professor = get_object_or_404(Professor, usuario=request.user.usuario_scope)
+    turma = _turma_do_professor(turma_id, professor)
+    disciplinas = AlocacaoProfessor.objects.filter(
+        professor=professor,
+        turma=turma,
+    ).select_related('disciplina').values_list('disciplina_id', flat=True).distinct()
+    form = AulaNovaForm(request.POST or None, disciplinas=disciplinas)
+    if request.method == 'POST' and form.is_valid():
+        inicio = timezone.localtime().time().replace(second=0, microsecond=0)
+        fim_datetime = datetime.combine(timezone.localdate(), inicio) + timedelta(minutes=50)
+        alocacao = AlocacaoProfessor.objects.get(
+            professor=professor,
+            turma=turma,
+            disciplina=form.cleaned_data['disciplina'],
+        )
+        with transaction.atomic():
+            aula = Aula.objects.create(
+                alocacao=alocacao,
+                data_aula=timezone.localdate(),
+                hora_inicio=inicio,
+                hora_fim=fim_datetime.time(),
+                conteudo='Aula',
+                raio_metros=RAIO_PADRAO_METROS,
+            )
+            chamada, _ = criar_token_chamada(aula, professor)
+        return redirect('core:aula_qr', aula_id=aula.pk)
+    return render(
+        request,
+        'core/aula_nova.html',
+        {'turma': turma, 'form': form},
+    )
+
+
+@professor_required
+def aula_qr(request, aula_id):
+    professor = get_object_or_404(Professor, usuario=request.user.usuario_scope)
+    chamada = get_object_or_404(
+        TokenChamada.objects.select_related(
+            'aula__alocacao__turma',
+            'aula__alocacao__disciplina',
+        ),
+        aula_id=aula_id,
+        professor=professor,
+        ativo=True,
+    )
+    token = token_para_exibicao(chamada)
+    aula = _aula_contexto(chamada.aula)
+    url_token = request.build_absolute_uri(
+        f'{reverse("core:token")}?token={token}'
+    )
+    qr = qrcode.QRCode(box_size=6, border=2)
+    qr.add_data(url_token)
+    qr.make(fit=True)
+    imagem = qr.make_image(image_factory=qrcode.image.svg.SvgPathImage)
+    buffer = BytesIO()
+    imagem.save(buffer)
+    svg = mark_safe(buffer.getvalue().decode('utf-8'))
+    return render(
+        request,
+        'core/aula_qr.html',
+        {'aula': aula, 'token': token, 'svg': svg},
+    )
+
+
+@professor_required
+@require_POST
+def aula_encerrar(request, aula_id):
+    professor = get_object_or_404(Professor, usuario=request.user.usuario_scope)
+    chamada = get_object_or_404(
+        TokenChamada.objects.select_related('aula__alocacao__turma'),
+        aula_id=aula_id,
+        professor=professor,
+        ativo=True,
+    )
+    with transaction.atomic():
+        chamada.ativo = False
+        chamada.save(update_fields=['ativo'])
+        matriculas = Matricula.objects.filter(
+            turma=chamada.aula.alocacao.turma
+        ).select_related('aluno')
+        agora = timezone.now()
+        for matricula in matriculas:
+            Presenca.objects.get_or_create(
+                aula=chamada.aula,
+                aluno=matricula.aluno,
+                defaults={
+                    'status': STATUS_PRESENCA_FALTA,
+                    'registrada_em': agora,
+                    'metodo': METODO_PRESENCA_MANUAL,
+                },
+            )
+    messages.success(request, 'Aula encerrada.')
+    return redirect('core:lista', turma_id=chamada.aula.alocacao.turma_id)
+
+
+@professor_required
+def perfil(request, aluno_id):
+    professor = get_object_or_404(Professor, usuario=request.user.usuario_scope)
+    aluno = get_object_or_404(
+        Aluno.objects.select_related('usuario'),
+        pk=aluno_id,
+        matricula_set__turma__alocacao_professor_set__professor=professor,
+    )
+    turma = Matricula.objects.filter(
+        aluno=aluno,
+        turma__alocacao_professor_set__professor=professor,
+    ).select_related('turma').order_by('turma_id').first().turma
+    aluno.nome = aluno.usuario.nome
+    aluno.iniciais = _iniciais(aluno.nome)
+    aluno.turma = turma
+    presencas = Presenca.objects.filter(aluno=aluno).select_related(
+        'aula__alocacao__disciplina'
+    ).order_by('-aula__data_aula', '-aula__hora_inicio')
+    todas = list(presencas)
+    comparecimentos = sum(
+        presenca.status in (STATUS_PRESENCA_PRESENTE, STATUS_PRESENCA_ATRASO)
+        for presenca in todas
+    )
+    total = len(todas)
+    for presenca in todas:
+        presenca.cor = {
+            STATUS_PRESENCA_PRESENTE: 'g',
+            STATUS_PRESENCA_ATRASO: 'y',
+            STATUS_PRESENCA_FALTA: 'r',
+        }.get(presenca.status, 'y')
+        presenca.aula.data = presenca.aula.data_aula
+        presenca.aula.numero = 1
+        presenca.aula.disciplina = presenca.aula.alocacao.disciplina
+    geral = {
+        'percentual': round(comparecimentos * 100 / total) if total else 0,
+        'presencas': sum(p.status == STATUS_PRESENCA_PRESENTE for p in todas),
+        'atrasos': sum(p.status == STATUS_PRESENCA_ATRASO for p in todas),
+        'faltas': sum(p.status == STATUS_PRESENCA_FALTA for p in todas),
+    }
+    return render(
+        request,
+        'core/perfil.html',
+        {
+            'aluno': aluno,
+            'geral': geral,
+            'historico': todas[:8],
+            'voltar_turma': turma.pk,
+        },
+    )

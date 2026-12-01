@@ -6,9 +6,9 @@
 <form class="fs" method="post" novalidate>
   {% csrf_token %}
   <div class="f" style="margin-top:80px">
-    <input class="in" name="nome" placeholder="Nome" value="{{ form.nome.value|default_if_none:'' }}"
+    <input class="in" name="nome" placeholder="Nome" value="{{ form.nome|default_if_none:'' }}"
            {% if form.nome.errors %}aria-invalid="true"{% endif %}>
-    <input class="in" name="token" placeholder="Token" autocomplete="off" value="{{ form.token.value|default_if_none:'' }}"
+    <input class="in" name="token" placeholder="Token" autocomplete="off" value="{{ form.token|default_if_none:'' }}"
            {% if form.token.errors %}aria-invalid="true"{% endif %}>
   </div>
   <button class="ok" type="submit">CONFIRMAR</button>

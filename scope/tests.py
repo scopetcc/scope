@@ -1,4 +1,4 @@
-from datetime import date, time
+from datetime import date, time, timedelta
 from io import StringIO
 import secrets
 
@@ -7,6 +7,7 @@ from django.core.management import call_command
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
+from unittest.mock import patch
 
 from .constants import (
     METODO_PRESENCA_QR,
@@ -14,6 +15,8 @@ from .constants import (
     STATUS_PRESENCA_FALTA,
     STATUS_PRESENCA_PRESENTE,
 )
+from .services import gerar_token, hash_token
+from .views import LOCALIZACAO_SESSAO
 from .models import (
     Aluno,
     AlocacaoProfessor,
@@ -28,6 +31,7 @@ from .models import (
     Professor,
     TentativaLogin,
     Turno,
+    TokenChamada,
     Turma,
     Usuario,
 )
@@ -334,3 +338,260 @@ class TelasAlunoTest(TestCase):
             padrao.json()['resposta'],
             'Posso ajudar com frequência, avisos e localização. Sobre qual assunto?',
         )
+
+
+class ChamadaPresencaTest(TestCase):
+    def setUp(self):
+        self.agora = timezone.now()
+        self.prof_auth = get_user_model().objects.create_user(
+            username='prof-chamada',
+            password=secrets.token_urlsafe(12),
+        )
+        self.prof_usuario = Usuario.objects.create(
+            auth_user=self.prof_auth,
+            nome='Professor Chamada',
+            email='prof.chamada@scope.test',
+            senha_hash=self.prof_auth.password,
+            telefone='0000000000',
+            tipo_usuario='professor',
+            status=True,
+        )
+        self.professor = Professor.objects.create(
+            usuario=self.prof_usuario,
+            registro_funcional='PROF-CHAMADA',
+        )
+        self.turno = Turno.objects.create(
+            nome='Manhã Chamada',
+            horario_inicio=time(8, 0),
+            horario_fim=time(12, 0),
+        )
+        self.turma = Turma.objects.create(
+            turno=self.turno,
+            nome='3ºD Chamada',
+            ano_letivo=timezone.localdate().year,
+            capacidade=30,
+            status='ativa',
+        )
+        self.periodo = PeriodoLetivo.objects.create(
+            nome='Período Chamada',
+            ano_letivo=timezone.localdate().year,
+            data_inicio=date(timezone.localdate().year, 1, 1),
+            data_fim=date(timezone.localdate().year, 12, 31),
+            status='ativo',
+        )
+        self.disciplina = Disciplina.objects.create(
+            nome='Ciências Chamada',
+            carga_horaria=60,
+        )
+        self.alocacao = AlocacaoProfessor.objects.create(
+            professor=self.professor,
+            turma=self.turma,
+            disciplina=self.disciplina,
+            periodo=self.periodo,
+        )
+        self.auth_aluno = get_user_model().objects.create_user(
+            username='aluno-chamada',
+            password=secrets.token_urlsafe(12),
+        )
+        self.usuario_aluno = Usuario.objects.create(
+            auth_user=self.auth_aluno,
+            nome='Ána de Teste',
+            email='ana.chamada@scope.test',
+            senha_hash=self.auth_aluno.password,
+            telefone='0000000000',
+            tipo_usuario='aluno',
+            status=True,
+        )
+        self.aluno = Aluno.objects.create(
+            usuario=self.usuario_aluno,
+            ra='300000000099',
+            cpf='90000000099',
+            data_nascimento=date(2008, 1, 1),
+            endereco='Endereço de teste',
+        )
+        self.matricular(self.aluno, self.turma)
+        self.aula = self.criar_aula()
+        self.chamada, self.token = self.criar_chamada(self.aula, self.agora)
+        self.client.force_login(self.auth_aluno)
+
+    def matricular(self, aluno, turma):
+        return Matricula.objects.create(
+            aluno=aluno,
+            turma=turma,
+            data_matricula=timezone.localdate(),
+            status='ativa',
+        )
+
+    def criar_aula(self, alocacao=None, latitude=0.0, longitude=0.0, raio=150):
+        return Aula.objects.create(
+            alocacao=alocacao or self.alocacao,
+            data_aula=timezone.localdate(),
+            hora_inicio=time(8, 0),
+            hora_fim=time(8, 50),
+            conteudo='Aula de chamada',
+            latitude=latitude,
+            longitude=longitude,
+            raio_metros=raio,
+        )
+
+    def criar_chamada(self, aula, gerado_em, ativo=True, professor=None):
+        token = gerar_token(aula.pk, gerado_em)
+        chamada = TokenChamada.objects.create(
+            aula=aula,
+            professor=professor or self.professor,
+            token_hash=hash_token(token),
+            gerado_em=gerado_em,
+            expira_em=gerado_em + timedelta(minutes=50),
+            ativo=ativo,
+        )
+        return chamada, token
+
+    def confirmar_localizacao(self, latitude=0, longitude=0, confirmada_em=None):
+        sessao = self.client.session
+        sessao[LOCALIZACAO_SESSAO] = {
+            'latitude': str(latitude),
+            'longitude': str(longitude),
+            'confirmada_em': (confirmada_em or self.agora).isoformat(),
+        }
+        sessao.save()
+
+    def postar_token(self, token=None, nome='Ana de Teste'):
+        return self.client.post(
+            reverse('core:token'),
+            {'nome': nome, 'token': token or self.token},
+        )
+
+    def test_token_correto_registra_presenca_e_hash_nao_e_token_em_texto(self):
+        self.confirmar_localizacao()
+        resposta = self.postar_token(nome='ÁNA DE TESTE')
+
+        self.assertRedirects(resposta, reverse('core:presenca_ok'))
+        presenca = Presenca.objects.get(aula=self.aula, aluno=self.aluno)
+        self.assertEqual(presenca.status, STATUS_PRESENCA_PRESENTE)
+        self.assertEqual(presenca.metodo, METODO_PRESENCA_QR)
+        self.assertEqual((presenca.latitude, presenca.longitude), (0.0, 0.0))
+        self.assertEqual(len(self.chamada.token_hash), 64)
+        self.assertNotEqual(self.chamada.token_hash, self.token)
+
+    def test_token_errado_e_rejeitado(self):
+        resposta = self.postar_token(token='000000')
+        self.assertContains(resposta, 'Token inválido, expirado')
+        self.assertFalse(Presenca.objects.filter(aula=self.aula, aluno=self.aluno).exists())
+
+    def test_token_expirado_e_rejeitado(self):
+        chamada, token = self.criar_chamada(
+            self.aula,
+            self.agora - timedelta(minutes=51),
+        )
+        resposta = self.postar_token(token=token)
+        self.assertContains(resposta, 'Token inválido, expirado')
+        self.assertFalse(Presenca.objects.filter(aula=self.aula, aluno=self.aluno).exists())
+        chamada.delete()
+
+    def test_aluno_matriculado_em_outra_turma_nao_usa_token(self):
+        outra_turma = Turma.objects.create(
+            turno=self.turno,
+            nome='Outra turma',
+            ano_letivo=timezone.localdate().year,
+            capacidade=30,
+            status='ativa',
+        )
+        outra_alocacao = AlocacaoProfessor.objects.create(
+            professor=self.professor,
+            turma=outra_turma,
+            disciplina=self.disciplina,
+            periodo=self.periodo,
+        )
+        outra_aula = self.criar_aula(alocacao=outra_alocacao)
+        _, token_outra_turma = self.criar_chamada(outra_aula, self.agora)
+
+        resposta = self.postar_token(token=token_outra_turma)
+        self.assertContains(resposta, 'Token inválido, expirado')
+        self.assertFalse(Presenca.objects.filter(aula=outra_aula, aluno=self.aluno).exists())
+
+    def test_localizacao_ausente_antiga_e_fora_do_raio_sao_rejeitadas(self):
+        sem_localizacao = self.postar_token()
+        self.assertContains(sem_localizacao, 'Confirme sua localização')
+
+        self.confirmar_localizacao(confirmada_em=self.agora - timedelta(minutes=31))
+        localizacao_antiga = self.postar_token()
+        self.assertContains(localizacao_antiga, 'Confirme sua localização')
+
+        self.confirmar_localizacao(latitude=0, longitude=0.01)
+        fora_do_raio = self.postar_token()
+        self.assertContains(fora_do_raio, 'fora do raio permitido')
+        self.assertFalse(Presenca.objects.filter(aula=self.aula, aluno=self.aluno).exists())
+
+    def test_presenca_duplicada_e_bloqueada(self):
+        self.confirmar_localizacao()
+        primeira = self.postar_token()
+        segunda = self.postar_token()
+
+        self.assertRedirects(primeira, reverse('core:presenca_ok'))
+        self.assertContains(segunda, 'já foi registrada')
+        self.assertEqual(Presenca.objects.filter(aula=self.aula, aluno=self.aluno).count(), 1)
+
+    def test_registro_apos_15_minutos_fica_como_atraso(self):
+        gerado_em = self.agora - timedelta(minutes=15, seconds=1)
+        chamada, token = self.criar_chamada(self.aula, gerado_em)
+        self.confirmar_localizacao()
+
+        with patch('scope.views.timezone.now', return_value=self.agora):
+            resposta = self.postar_token(token=token)
+
+        self.assertRedirects(resposta, reverse('core:presenca_ok'))
+        self.assertEqual(
+            Presenca.objects.get(aula=self.aula, aluno=self.aluno).status,
+            STATUS_PRESENCA_ATRASO,
+        )
+        chamada.delete()
+
+    def test_encerrar_aula_cria_faltas_para_quem_nao_registrou(self):
+        self.client.force_login(self.prof_auth)
+        outro_auth = get_user_model().objects.create_user(
+            username='outro-aluno',
+            password=secrets.token_urlsafe(12),
+        )
+        outro_usuario = Usuario.objects.create(
+            auth_user=outro_auth,
+            nome='Outro Aluno',
+            email='outro.aluno@scope.test',
+            senha_hash=outro_auth.password,
+            telefone='0000000000',
+            tipo_usuario='aluno',
+            status=True,
+        )
+        outro_aluno = Aluno.objects.create(
+            usuario=outro_usuario,
+            ra='300000000098',
+            cpf='90000000098',
+            data_nascimento=date(2008, 1, 2),
+            endereco='Endereço de teste',
+        )
+        self.matricular(outro_aluno, self.turma)
+        Presenca.objects.create(
+            aula=self.aula,
+            aluno=self.aluno,
+            status=STATUS_PRESENCA_PRESENTE,
+            registrada_em=self.agora,
+            metodo=METODO_PRESENCA_QR,
+        )
+
+        resposta = self.client.post(
+            reverse('core:aula_encerrar', args=[self.aula.pk])
+        )
+
+        self.assertRedirects(resposta, reverse('core:lista', args=[self.turma.pk]))
+        self.chamada.refresh_from_db()
+        self.assertFalse(self.chamada.ativo)
+        falta = Presenca.objects.get(aula=self.aula, aluno=outro_aluno)
+        self.assertEqual(falta.status, STATUS_PRESENCA_FALTA)
+        self.assertEqual(falta.metodo, METODO_PRESENCA_MANUAL)
+
+    def test_perfis_nao_acessam_telas_do_outro_papel(self):
+        aluno_em_tela_professor = self.client.get(reverse('core:turmas'))
+        self.assertEqual(aluno_em_tela_professor.status_code, 302)
+
+        self.client.force_login(self.prof_auth)
+        professor_em_tela_aluno = self.client.get(reverse('core:freq'))
+        self.assertEqual(professor_em_tela_aluno.status_code, 302)

@@ -273,6 +273,9 @@ class Aula(models.Model):
     hora_inicio = models.TimeField()
     hora_fim = models.TimeField()
     conteudo = models.TextField()
+    latitude = models.FloatField(null=True, blank=True)
+    longitude = models.FloatField(null=True, blank=True)
+    raio_metros = models.PositiveIntegerField(default=150)
 
     class Meta:
         db_table = 'aula'
@@ -287,6 +290,8 @@ class Presenca(models.Model):
     status = models.CharField(max_length=12)
     registrada_em = models.DateTimeField()
     metodo = models.CharField(max_length=20)
+    latitude = models.FloatField(null=True, blank=True)
+    longitude = models.FloatField(null=True, blank=True)
 
     class Meta:
         db_table = 'presenca'

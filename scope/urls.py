@@ -26,4 +26,11 @@ urlpatterns = [
     path('aluno/chat/api/', views.chat_api, name='chat_api'),
     path('aluno/presenca/qr/', views.qr, name='qr'),
     path('aluno/presenca/token/', views.token, name='token'),
+    path('aluno/presenca/confirmada/', views.presenca_ok, name='presenca_ok'),
+    path('professor/turmas/', views.turmas, name='turmas'),
+    path('professor/turmas/<int:turma_id>/', views.lista, name='lista'),
+    path('professor/turmas/<int:turma_id>/aula/nova/', views.aula_nova, name='aula_nova'),
+    path('professor/aulas/<int:aula_id>/qr/', views.aula_qr, name='aula_qr'),
+    path('professor/aulas/<int:aula_id>/encerrar/', views.aula_encerrar, name='aula_encerrar'),
+    path('professor/alunos/<int:aluno_id>/', views.perfil, name='perfil'),
 ]
