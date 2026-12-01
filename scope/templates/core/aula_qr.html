@@ -1,10 +1,10 @@
 {% extends "core/base.html" %}
 {% block title %}QR Code da aula – Scope{% endblock %}
 {% block content %}
-{% url 'core:lista' aula.turma_id as voltar %}{% include "core/partials/_back.html" with href=voltar %}
+{% url 'core:lista' aula.turma.pk as voltar %}{% include "core/partials/_back.html" with href=voltar %}
 <h1 class="t s" style="font-size:22px;margin-top:90px">QR CODE DA AULA</h1>
 <div class="qrbox">{{ svg }}</div>
 <p class="tokentxt">{{ token }}</p>
 <p class="nota">{{ aula.turma.nome }} · {{ aula.disciplina }} · {{ aula.numero }}ª aula</p>
-<div class="acoes"><a class="btn p" href="{% url 'core:lista' aula.turma_id %}">Ver lista de presença</a></div>
+<div class="acoes"><a class="btn p" href="{% url 'core:lista' aula.turma.pk %}">Ver lista de presença</a></div>
 {% endblock %}

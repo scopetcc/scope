@@ -10,6 +10,7 @@ from django.utils import timezone
 from unittest.mock import patch
 
 from .constants import (
+    METODO_PRESENCA_MANUAL,
     METODO_PRESENCA_QR,
     STATUS_PRESENCA_ATRASO,
     STATUS_PRESENCA_FALTA,

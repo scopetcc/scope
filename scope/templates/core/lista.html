@@ -15,15 +15,15 @@
   </div>
   <div class="acoes">
     {% if aula.aberta %}
-      <a class="btn" href="{% url 'core:aula_qr' aula.id %}">QR Code</a>
-      <form method="post" action="{% url 'core:aula_encerrar' aula.id %}">{% csrf_token %}<button class="btn p">Encerrar aula</button></form>
+      <a class="btn" href="{% url 'core:aula_qr' aula.pk %}">QR Code</a>
+      <form method="post" action="{% url 'core:aula_encerrar' aula.pk %}">{% csrf_token %}<button class="btn p">Encerrar aula</button></form>
     {% else %}
-      <a class="btn" href="{% url 'core:aula_nova' turma.id %}">Nova aula</a>
+      <a class="btn" href="{% url 'core:aula_nova' turma.pk %}">Nova aula</a>
     {% endif %}
   </div>
   <div class="sc" style="margin-top:0">
     {% for l in linhas %}
-      <a class="row {{ l.cor }}" href="{% url 'core:perfil' l.aluno.id %}"><i class="dot"></i>{{ l.aluno.nome }}<span class="rot">{{ l.rotulo }}</span></a>
+      <a class="row {{ l.cor }}" href="{% url 'core:perfil' l.aluno.pk %}"><i class="dot"></i>{{ l.aluno.nome }}<span class="rot">{{ l.rotulo }}</span></a>
     {% empty %}
       <p class="nota">Esta turma ainda não tem alunos.</p>
     {% endfor %}
@@ -33,6 +33,6 @@
     <b>Turma {{ turma.nome }}</b>
     <p style="font-size:12px">Nenhuma aula iniciada hoje ({{ hoje|date:"d/m/Y" }}). Inicie a aula para gerar o QR Code e acompanhar a presença.</p>
   </div>
-  <a class="ok" href="{% url 'core:aula_nova' turma.id %}">INICIAR AULA</a>
+  <a class="ok" href="{% url 'core:aula_nova' turma.pk %}">INICIAR AULA</a>
 {% endif %}
 {% endblock %}

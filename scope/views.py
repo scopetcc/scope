@@ -749,7 +749,19 @@ def lista(request, turma_id):
         return render(
             request,
             'core/lista.html',
-            {'turma': turma, 'hoje': timezone.localdate()},
+            {
+                'turma': turma,
+                'hoje': timezone.localdate(),
+                'aula': None,
+                'linhas': [],
+                'stats': {
+                    'alunos': 0,
+                    'presentes': 0,
+                    'atrasos': 0,
+                    'faltas': 0,
+                    'pendentes': 0,
+                },
+            },
         )
 
     aula = _aula_contexto(chamada.aula)
