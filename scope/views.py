@@ -1,4 +1,5 @@
 import json
+import logging
 import re
 import unicodedata
 from datetime import datetime, timedelta
@@ -60,6 +61,7 @@ from .utils import distancia_haversine_metros
 
 LOCALIZACAO_SESSAO = 'scope_localizacao_confirmada'
 NOME_TOKEN_PADRAO = re.compile(r'^[0-9A-Z]{6}$')
+logger = logging.getLogger(__name__)
 
 
 def _tipo_corresponde(usuario, tipo):
@@ -170,6 +172,32 @@ def aluno_login(request):
         if form.is_valid():
             identificador = form.cleaned_data['ra']
             aluno = _aluno_por_ra(identificador)
+            motivos_falha = []
+            if aluno is None:
+                motivos_falha.append('aluno não encontrado pelo RA')
+
+            usuario = aluno.usuario if aluno else None
+            auth_user = (
+                usuario.auth_user
+                if usuario and usuario.auth_user_id
+                else None
+            )
+            if usuario and auth_user is None:
+                motivos_falha.append('Usuario sem auth_user')
+            if auth_user and auth_user.get_username() != identificador:
+                motivos_falha.append('username do User diferente do RA')
+            if usuario and usuario.status is not STATUS_ATIVO:
+                motivos_falha.append('status inativo')
+            if usuario and not _tipo_corresponde(usuario, TIPO_ALUNO):
+                motivos_falha.append('tipo_usuario diferente do esperado')
+            if auth_user and not auth_user.is_active:
+                motivos_falha.append('User.is_active falso')
+            senha_correta = bool(
+                auth_user and auth_user.check_password(form.cleaned_data['senha'])
+            )
+            if auth_user and not senha_correta:
+                motivos_falha.append('senha incorreta')
+
             autenticado = authenticate(
                 request,
                 username=identificador,
@@ -184,6 +212,17 @@ def aluno_login(request):
                 and autenticado.is_active
                 and aluno.usuario.auth_user_id == autenticado.pk
             )
+            if not sucesso and not motivos_falha:
+                motivos_falha.append(
+                    'autenticação Django não retornou o auth_user vinculado'
+                )
+            if not sucesso:
+                for motivo in motivos_falha:
+                    logger.info(
+                        'Falha no login de aluno (RA=%s): %s',
+                        identificador,
+                        motivo,
+                    )
             _registrar_tentativa(
                 request,
                 identificador,
@@ -195,6 +234,10 @@ def aluno_login(request):
                 return redirect(proximo or 'core:home')
             messages.error(request, 'RA ou senha inválidos, ou conta inativa.')
         else:
+            logger.info(
+                'Falha no login de aluno (RA=%s): formulário inválido',
+                identificador,
+            )
             _registrar_tentativa(
                 request,
                 identificador,
@@ -214,6 +257,26 @@ def prof_login(request):
             identificador = form.cleaned_data['usuario']
             usuario_scope, tipo = _usuario_e_tipo_staff(identificador)
             auth_user = usuario_scope.auth_user if usuario_scope and usuario_scope.auth_user_id else None
+            motivos_falha = []
+            if usuario_scope is None:
+                motivos_falha.append(
+                    'Professor/Gestão não encontrado pelo registro funcional ou e-mail'
+                )
+            if usuario_scope and auth_user is None:
+                motivos_falha.append('Usuario sem auth_user')
+            if usuario_scope and (
+                tipo is None or not _tipo_corresponde(usuario_scope, tipo)
+            ):
+                motivos_falha.append('tipo_usuario diferente do esperado')
+            if usuario_scope and usuario_scope.status is not STATUS_ATIVO:
+                motivos_falha.append('status inativo')
+            if auth_user and not auth_user.is_active:
+                motivos_falha.append('User.is_active falso')
+            senha_correta = bool(
+                auth_user and auth_user.check_password(form.cleaned_data['senha'])
+            )
+            if auth_user and not senha_correta:
+                motivos_falha.append('senha incorreta')
             autenticado = authenticate(
                 request,
                 username=auth_user.get_username() if auth_user else identificador,
@@ -230,12 +293,27 @@ def prof_login(request):
                 and autenticado.is_active
                 and auth_user.pk == autenticado.pk
             )
+            if not sucesso and not motivos_falha:
+                motivos_falha.append(
+                    'autenticação Django não retornou o auth_user vinculado'
+                )
+            if not sucesso:
+                for motivo in motivos_falha:
+                    logger.info(
+                        'Falha no login de professor/gestão (identificador=%s): %s',
+                        identificador,
+                        motivo,
+                    )
             _registrar_tentativa(request, identificador, sucesso, usuario_scope)
             if sucesso:
                 auth_login(request, autenticado)
                 return redirect('core:prof_home')
             messages.error(request, 'Registro funcional/e-mail ou senha inválidos, ou conta inativa.')
         else:
+            logger.info(
+                'Falha no login de professor/gestão (identificador=%s): formulário inválido',
+                identificador,
+            )
             _registrar_tentativa(request, identificador, False, usuario_scope)
             messages.error(request, 'Verifique o identificador e a senha informados.')
     return render(request, 'core/prof_login.html', {'form': form})

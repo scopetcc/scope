@@ -108,15 +108,52 @@ class AutenticacaoTest(TestCase):
         ra = '12345679'
         self.criar_aluno(ra, senha=self.senha_teste, status=False)
 
-        resposta = self.client.post(
-            reverse('core:aluno_login'),
-            {'ra': ra, 'senha': self.senha_teste},
-        )
+        with self.assertLogs('scope.views', level='INFO') as logs:
+            resposta = self.client.post(
+                reverse('core:aluno_login'),
+                {'ra': ra, 'senha': self.senha_teste},
+            )
 
         self.assertEqual(resposta.status_code, 200)
+        self.assertContains(resposta, 'RA ou senha inválidos, ou conta inativa.')
+        self.assertTrue(any('status inativo' in linha for linha in logs.output))
+        self.assertNotIn(self.senha_teste, '\n'.join(logs.output))
         tentativa = TentativaLogin.objects.get(identificador=ra)
         self.assertFalse(tentativa.sucesso)
         self.assertEqual(tentativa.usuario.email, f'{ra}@scope.test')
+
+    def test_login_registra_username_de_aluno_divergente_do_ra(self):
+        auth_user = get_user_model().objects.create_user(
+            username='12345678',
+            password=self.senha_teste,
+        )
+        usuario = Usuario.objects.create(
+            auth_user=auth_user,
+            nome='Aluno de Teste',
+            email='98765432@scope.test',
+            senha_hash=auth_user.password,
+            telefone='0000000000',
+            tipo_usuario='aluno',
+            status=True,
+        )
+        Aluno.objects.create(
+            usuario=usuario,
+            ra='98765432',
+            cpf='90000000098',
+            data_nascimento=date(2008, 1, 1),
+            endereco='Endereço de teste',
+        )
+
+        with self.assertLogs('scope.views', level='INFO') as logs:
+            resposta = self.client.post(
+                reverse('core:aluno_login'),
+                {'ra': '98765432', 'senha': self.senha_teste},
+            )
+
+        self.assertEqual(resposta.status_code, 200)
+        self.assertTrue(
+            any('username do User diferente do RA' in linha for linha in logs.output)
+        )
 
     def test_professor_e_gestao_entram_e_logout_exige_post(self):
         auth_user = get_user_model().objects.create_user(
@@ -172,6 +209,19 @@ class AutenticacaoTest(TestCase):
     def test_seed_demo_cria_contas_e_nao_duplica_registros(self):
         saida = StringIO()
         call_command('seed_demo', stdout=saida)
+
+        aluno_demo = Aluno.objects.get(cpf='90000000001')
+        aluno_demo.ra = '999999999999'
+        aluno_demo.save(update_fields=['ra'])
+        aluno_demo.usuario.nome = 'Nome antigo'
+        aluno_demo.usuario.email = 'email.antigo@scope.test'
+        aluno_demo.usuario.save(update_fields=['nome', 'email'])
+        aluno_demo.usuario.auth_user.set_password('SenhaPersonalizada123!')
+        aluno_demo.usuario.auth_user.save(update_fields=['password'])
+        professor_demo = Professor.objects.get(registro_funcional='PROF-DEMO-001')
+        professor_demo.usuario.auth_user.set_password('SenhaProfessor456!')
+        professor_demo.usuario.auth_user.save(update_fields=['password'])
+
         call_command('seed_demo', stdout=StringIO())
 
         self.assertEqual(Usuario.objects.count(), 5)
@@ -189,7 +239,43 @@ class AutenticacaoTest(TestCase):
         self.assertEqual(Presenca.objects.filter(status=STATUS_PRESENCA_PRESENTE).count(), 14)
         self.assertEqual(Presenca.objects.filter(status=STATUS_PRESENCA_FALTA).count(), 3)
         self.assertEqual(Presenca.objects.filter(status=STATUS_PRESENCA_ATRASO).count(), 3)
-        self.assertRegex(saida.getvalue(), r'Professor: registro PROF-DEMO-001 \| e-mail .* \| senha .+')
+        aluno_demo.refresh_from_db()
+        aluno_demo.usuario.refresh_from_db()
+        aluno_demo.usuario.auth_user.refresh_from_db()
+        self.assertEqual(aluno_demo.ra, '00001117551027')
+        self.assertEqual(aluno_demo.usuario.nome, 'Caio')
+        self.assertEqual(
+            aluno_demo.usuario.email,
+            '00001117551027sp@al.educacao.sp.gov.br',
+        )
+        self.assertTrue(
+            aluno_demo.usuario.auth_user.check_password('SenhaPersonalizada123!')
+        )
+        self.assertEqual(aluno_demo.usuario.auth_user.username, aluno_demo.ra)
+        resposta = self.client.post(
+            reverse('core:aluno_login'),
+            {'ra': aluno_demo.ra, 'senha': 'SenhaPersonalizada123!'},
+        )
+        self.assertRedirects(resposta, reverse('core:home'))
+        diagnostico = StringIO()
+        call_command(
+            'diagnostico_login',
+            aluno_demo.ra,
+            '--senha',
+            'SenhaPersonalizada123!',
+            stdout=diagnostico,
+        )
+        self.assertIn('User.username: 00001117551027', diagnostico.getvalue())
+        self.assertIn('Senha informada válida: sim', diagnostico.getvalue())
+        self.assertNotIn(aluno_demo.usuario.auth_user.password, diagnostico.getvalue())
+        self.assertTrue(
+            professor_demo.usuario.auth_user.check_password('SenhaProfessor456!')
+        )
+        self.assertIn('Professor | PROF-DEMO-001 | ScopeDemo123!', saida.getvalue())
+        self.assertIn(
+            'Aluno | 00001117551027 | AlunoDemo123!',
+            saida.getvalue(),
+        )
         professor = Professor.objects.get(registro_funcional='PROF-DEMO-001')
         turma = Turma.objects.get(nome='3ºD', ano_letivo=timezone.localdate().year)
         self.assertEqual(
@@ -197,6 +283,39 @@ class AutenticacaoTest(TestCase):
             2,
         )
         self.assertEqual(Matricula.objects.filter(turma=turma).count(), 3)
+
+        aluno_demo.usuario.auth_user.set_password('SenhaManual789!')
+        aluno_demo.usuario.auth_user.is_active = False
+        aluno_demo.usuario.auth_user.save(update_fields=['password', 'is_active'])
+        aluno_demo.usuario.status = False
+        aluno_demo.usuario.tipo_usuario = 'gestao'
+        aluno_demo.usuario.save(update_fields=['status', 'tipo_usuario'])
+        professor_demo.usuario.auth_user.set_password('SenhaProfessor789!')
+        professor_demo.usuario.auth_user.is_active = False
+        professor_demo.usuario.auth_user.save(update_fields=['password', 'is_active'])
+        professor_demo.usuario.status = False
+        professor_demo.usuario.tipo_usuario = 'aluno'
+        professor_demo.usuario.save(update_fields=['status', 'tipo_usuario'])
+
+        call_command('seed_demo', '--reset-senhas', stdout=StringIO())
+
+        aluno_demo.refresh_from_db()
+        aluno_demo.usuario.refresh_from_db()
+        aluno_demo.usuario.auth_user.refresh_from_db()
+        professor_demo.usuario.refresh_from_db()
+        professor_demo.usuario.auth_user.refresh_from_db()
+        self.assertTrue(aluno_demo.usuario.auth_user.check_password('AlunoDemo123!'))
+        self.assertTrue(aluno_demo.usuario.auth_user.is_active)
+        self.assertTrue(aluno_demo.usuario.status)
+        self.assertEqual(aluno_demo.usuario.tipo_usuario, 'aluno')
+        self.assertIsNotNone(aluno_demo.usuario.auth_user_id)
+        self.assertTrue(
+            professor_demo.usuario.auth_user.check_password('ScopeDemo123!')
+        )
+        self.assertTrue(professor_demo.usuario.auth_user.is_active)
+        self.assertTrue(professor_demo.usuario.status)
+        self.assertEqual(professor_demo.usuario.tipo_usuario, 'professor')
+        self.assertIsNotNone(professor_demo.usuario.auth_user_id)
 
 
 class TelasAlunoTest(TestCase):
