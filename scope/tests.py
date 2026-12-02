@@ -172,6 +172,16 @@ class AutenticacaoTest(TestCase):
     def test_seed_demo_cria_contas_e_nao_duplica_registros(self):
         saida = StringIO()
         call_command('seed_demo', stdout=saida)
+
+        aluno_demo = Aluno.objects.get(cpf='90000000001')
+        aluno_demo.ra = '999999999999'
+        aluno_demo.save(update_fields=['ra'])
+        aluno_demo.usuario.nome = 'Nome antigo'
+        aluno_demo.usuario.email = 'email.antigo@scope.test'
+        aluno_demo.usuario.save(update_fields=['nome', 'email'])
+        aluno_demo.usuario.auth_user.set_password('SenhaPersonalizada123!')
+        aluno_demo.usuario.auth_user.save(update_fields=['password'])
+
         call_command('seed_demo', stdout=StringIO())
 
         self.assertEqual(Usuario.objects.count(), 5)
@@ -189,6 +199,19 @@ class AutenticacaoTest(TestCase):
         self.assertEqual(Presenca.objects.filter(status=STATUS_PRESENCA_PRESENTE).count(), 14)
         self.assertEqual(Presenca.objects.filter(status=STATUS_PRESENCA_FALTA).count(), 3)
         self.assertEqual(Presenca.objects.filter(status=STATUS_PRESENCA_ATRASO).count(), 3)
+        aluno_demo.refresh_from_db()
+        aluno_demo.usuario.refresh_from_db()
+        aluno_demo.usuario.auth_user.refresh_from_db()
+        self.assertEqual(aluno_demo.ra, '00001117551027')
+        self.assertEqual(aluno_demo.usuario.nome, 'Caio')
+        self.assertEqual(
+            aluno_demo.usuario.email,
+            '00001117551027sp@al.educacao.sp.gov.br',
+        )
+        self.assertTrue(
+            aluno_demo.usuario.auth_user.check_password('SenhaPersonalizada123!')
+        )
+        self.assertEqual(aluno_demo.usuario.auth_user.username, aluno_demo.ra)
         self.assertRegex(saida.getvalue(), r'Professor: registro PROF-DEMO-001 \| e-mail .* \| senha .+')
         professor = Professor.objects.get(registro_funcional='PROF-DEMO-001')
         turma = Turma.objects.get(nome='3ºD', ano_letivo=timezone.localdate().year)

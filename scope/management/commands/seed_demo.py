@@ -3,6 +3,7 @@ from datetime import date, datetime, time, timedelta
 from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from scope.constants import (
@@ -43,41 +44,54 @@ class Command(BaseCommand):
         User = get_user_model()
 
         with transaction.atomic():
-            turno, _ = Turno.objects.get_or_create(
-                nome='Manhã',
-                defaults={'horario_inicio': time(8, 0), 'horario_fim': time(12, 0)},
+            turno, _ = self._get_or_update(
+                Turno,
+                {
+                    'nome': 'Manhã',
+                },
+                {
+                    'horario_inicio': time(8, 0),
+                    'horario_fim': time(12, 0),
+                },
             )
-            turma, _ = Turma.objects.get_or_create(
-                turno=turno,
-                nome='3ºD',
-                ano_letivo=ano,
-                defaults={'capacidade': 35, 'status': 'ativa'},
+            turma, _ = self._get_or_update(
+                Turma,
+                {'turno': turno, 'nome': '3ºD', 'ano_letivo': ano},
+                {'capacidade': 35, 'status': 'ativa'},
             )
-            periodo, _ = PeriodoLetivo.objects.get_or_create(
-                nome=f'Demonstração {ano}',
-                ano_letivo=ano,
-                defaults={
+            periodo, _ = self._get_or_update(
+                PeriodoLetivo,
+                {'nome': f'Demonstração {ano}', 'ano_letivo': ano},
+                {
                     'data_inicio': date(ano, 1, 1),
                     'data_fim': date(ano, 12, 31),
                     'status': 'ativo',
                 },
             )
-            disciplina, _ = Disciplina.objects.get_or_create(
-                nome='Matemática',
-                defaults={'carga_horaria': 80},
+            disciplina, _ = self._get_or_update(
+                Disciplina, {'nome': 'Matemática'}, {'carga_horaria': 80}
             )
-            disciplina_secundaria, _ = Disciplina.objects.get_or_create(
-                nome='Português',
-                defaults={'carga_horaria': 80},
+            disciplina_secundaria, _ = self._get_or_update(
+                Disciplina, {'nome': 'Português'}, {'carga_horaria': 80}
             )
 
+            professor = Professor.objects.filter(
+                registro_funcional='PROF-DEMO-001'
+            ).select_related('usuario', 'usuario__auth_user').first()
+            professor_usuario = (
+                professor.usuario
+                if professor
+                else Usuario.objects.filter(email='professor.demo@scope.test').first()
+            )
             professor_auth = self._get_auth_user(
                 User,
                 'PROF-DEMO-001',
                 'professor.demo@scope.test',
                 senha_professor,
+                auth_user=professor_usuario.auth_user if professor_usuario else None,
+                email_anterior=professor_usuario.email if professor_usuario else None,
             )
-            professor_usuario, _ = Usuario.objects.get_or_create(
+            professor_usuario = self._get_or_update_usuario(
                 email='professor.demo@scope.test',
                 defaults={
                     'nome': 'Professor Demonstração',
@@ -86,11 +100,13 @@ class Command(BaseCommand):
                     'tipo_usuario': TIPO_PROFESSOR,
                     'status': STATUS_ATIVO,
                 },
+                usuario=professor_usuario,
             )
             self._link_auth_user(professor_usuario, professor_auth, TIPO_PROFESSOR)
-            professor, _ = Professor.objects.get_or_create(
-                usuario=professor_usuario,
-                defaults={'registro_funcional': 'PROF-DEMO-001'},
+            professor, _ = self._get_or_update(
+                Professor,
+                {'registro_funcional': 'PROF-DEMO-001'},
+                {'usuario': professor_usuario},
             )
 
             aluno_com_senha = None
@@ -101,32 +117,54 @@ class Command(BaseCommand):
                 ('0001142591876', 'aluno.demo3@scope.test', 'Manoel', False),
             )
             for indice, (ra, email, nome, com_senha) in enumerate(alunos, start=1):
+                cpf = f'9000000000{indice}'
+                aluno = self._find_aluno(ra, cpf)
+                usuario = (
+                    aluno.usuario
+                    if aluno
+                    else Usuario.objects.filter(email=email).first()
+                )
                 auth_user = None
                 if com_senha:
-                    auth_user = self._get_auth_user(User, ra, email, senha_aluno)
+                    auth_user = self._get_auth_user(
+                        User,
+                        ra,
+                        email,
+                        senha_aluno,
+                        auth_user=usuario.auth_user if usuario else None,
+                        email_anterior=usuario.email if usuario else None,
+                    )
 
-                usuario, _ = Usuario.objects.get_or_create(
+                senha_hash = ''
+                if auth_user:
+                    senha_hash = auth_user.password
+                elif usuario and usuario.auth_user_id:
+                    senha_hash = usuario.auth_user.password
+                usuario = self._get_or_update_usuario(
                     email=email,
                     defaults={
                         'nome': nome,
-                        'senha_hash': auth_user.password if auth_user else '',
+                        'senha_hash': senha_hash,
                         'telefone': '0000000000',
                         'tipo_usuario': TIPO_ALUNO,
                         'status': STATUS_ATIVO,
                     },
+                    usuario=usuario,
                 )
                 if auth_user:
                     self._link_auth_user(usuario, auth_user, TIPO_ALUNO)
 
-                aluno, _ = Aluno.objects.get_or_create(
-                    ra=ra,
-                    defaults={
-                        'usuario': usuario,
-                        'cpf': f'9000000000{indice}',
-                        'data_nascimento': date(2008, indice, 1),
-                        'endereco': 'Endereço de demonstração',
-                    },
-                )
+                campos_aluno = {
+                    'usuario': usuario,
+                    'ra': ra,
+                    'cpf': cpf,
+                    'data_nascimento': date(2008, indice, 1),
+                    'endereco': 'Endereço de demonstração',
+                }
+                if aluno:
+                    aluno, _ = self._get_or_update(Aluno, {'pk': aluno.pk}, campos_aluno)
+                else:
+                    aluno = Aluno.objects.create(**campos_aluno)
                 if com_senha:
                     aluno_com_senha = aluno
                 Matricula.objects.get_or_create(
@@ -178,26 +216,35 @@ class Command(BaseCommand):
                     },
                 )
 
-            cargo, _ = Cargo.objects.get_or_create(
-                nome_cargo='Coordenação demonstrativa',
-                setor='Gestão',
+            cargo, _ = self._get_or_update(
+                Cargo,
+                {'nome_cargo': 'Coordenação demonstrativa', 'setor': 'Gestão'},
+                {},
             )
-            gestao_usuario, _ = Usuario.objects.get_or_create(
+            gestao = Gestao.objects.filter(cargo=cargo).select_related('usuario').first()
+            gestao_usuario = (
+                gestao.usuario
+                if gestao
+                else Usuario.objects.filter(email='gestao.demo@scope.test').first()
+            )
+            senha_gestao = (
+                gestao_usuario.auth_user.password
+                if gestao_usuario and gestao_usuario.auth_user_id
+                else ''
+            )
+            gestao_usuario = self._get_or_update_usuario(
                 email='gestao.demo@scope.test',
                 defaults={
                     'nome': 'Gestão Demonstração',
-                    'senha_hash': '',
+                    'senha_hash': senha_gestao,
                     'telefone': '0000000000',
                     'tipo_usuario': TIPO_GESTAO,
                     'status': STATUS_ATIVO,
                 },
-            )
-            gestao_usuario.tipo_usuario = TIPO_GESTAO
-            gestao_usuario.status = STATUS_ATIVO
-            gestao_usuario.save(update_fields=['tipo_usuario', 'status'])
-            gestao, _ = Gestao.objects.get_or_create(
                 usuario=gestao_usuario,
-                defaults={'cargo': cargo},
+            )
+            gestao, _ = self._get_or_update(
+                Gestao, {'usuario': gestao_usuario}, {'cargo': cargo}
             )
             avisos_demo = (
                 ('Calendário escolar', 'Consulte o calendário atualizado do período letivo.'),
@@ -220,23 +267,90 @@ class Command(BaseCommand):
         self.stdout.write(f'RAs disponíveis para cadastro: {", ".join(ras_cadastro)}')
 
     @staticmethod
-    def _get_auth_user(User, username, email, password):
-        auth_user, _ = User.objects.get_or_create(
-            username=username,
-            defaults={'email': email},
-        )
-        alterado = False
-        if not auth_user.check_password(password):
-            auth_user.set_password(password)
-            alterado = True
+    def _get_or_update(model, lookup, defaults):
+        obj = model.objects.filter(**lookup).first()
+        if obj is None:
+            return model.objects.create(**lookup, **defaults), True
+
+        alterados = []
+        for campo, valor in defaults.items():
+            if getattr(obj, campo) != valor:
+                setattr(obj, campo, valor)
+                alterados.append(campo)
+        if alterados:
+            obj.save(update_fields=alterados)
+        return obj, False
+
+    @staticmethod
+    def _find_aluno(ra, cpf):
+        alunos = Aluno.objects.filter(Q(ra=ra) | Q(cpf=cpf))
+        if alunos.count() > 1:
+            raise CommandError(
+                f'RA {ra} e CPF {cpf} identificam alunos diferentes; '
+                'corrija os registros antes de executar o seed.'
+            )
+        return alunos.first()
+
+    @staticmethod
+    def _get_or_update_usuario(email, defaults, usuario=None):
+        if usuario is None:
+            usuario = Usuario.objects.filter(email=email).first()
+        if usuario is None:
+            return Usuario.objects.create(email=email, **defaults)
+
+        conflito_email = Usuario.objects.filter(email=email).exclude(pk=usuario.pk).exists()
+        if conflito_email:
+            raise CommandError(
+                f'O e-mail demonstrativo {email} já pertence a outro usuário Scope.'
+            )
+        alterados = []
+        for campo, valor in {'email': email, **defaults}.items():
+            if getattr(usuario, campo) != valor:
+                setattr(usuario, campo, valor)
+                alterados.append(campo)
+        if alterados:
+            usuario.save(update_fields=alterados)
+        return usuario
+
+    @staticmethod
+    def _get_auth_user(User, username, email, password, auth_user=None, email_anterior=None):
+        if auth_user is None:
+            auth_user = User.objects.filter(username=username).first()
+        if auth_user is None:
+            emails = [email]
+            if email_anterior and email_anterior != email:
+                emails.append(email_anterior)
+            auth_users = User.objects.filter(email__in=emails).distinct()
+            if auth_users.count() > 1:
+                raise CommandError(
+                    f'Mais de uma conta Django corresponde ao usuário demonstrativo {email}.'
+                )
+            auth_user = auth_users.first()
+
+        if auth_user is None:
+            return User.objects.create_user(
+                username=username,
+                email=email,
+                password=password,
+            )
+
+        outro_usuario = User.objects.filter(username=username).exclude(pk=auth_user.pk).exists()
+        if outro_usuario:
+            raise CommandError(
+                f'O login {username} já pertence a outra conta Django.'
+            )
+        alterados = []
+        if auth_user.get_username() != username:
+            auth_user.username = username
+            alterados.append('username')
         if auth_user.email != email:
             auth_user.email = email
-            alterado = True
+            alterados.append('email')
         if not auth_user.is_active:
             auth_user.is_active = True
-            alterado = True
-        if alterado:
-            auth_user.save(update_fields=['password', 'email', 'is_active'])
+            alterados.append('is_active')
+        if alterados:
+            auth_user.save(update_fields=alterados)
         return auth_user
 
     @staticmethod
