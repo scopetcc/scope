@@ -1,0 +1,58 @@
+{% load static %}
+{% extends "core/base.html" %}
+{% block title %}Alunos da sala – Scope{% endblock %}
+
+{% block content %}
+{% url 'core:turmas' as voltar %}
+{% include "core/partials/_back.html" with href=voltar %}
+{% include "core/partials/_gear.html" %}
+
+<h1 class="t alunos-sala-titulo">Alunos da sala</h1>
+
+<div class="card alunos-sala-resumo">
+  <div>
+    <small class="alunos-sala-label">Turma</small>
+    <div class="alunos-sala-nome">
+      {% if turma %}{{ turma.nome }}{% else %}Sala{% endif %}
+    </div>
+  </div>
+  <div class="alunos-sala-total">
+    <small class="alunos-sala-label">Alunos encontrados</small>
+    <div class="alunos-sala-contador" data-alunos-contador>{{ alunos|length }}</div>
+  </div>
+</div>
+
+<div class="alunos-sala-filtro">
+  <input type="search" placeholder="Buscar por nome ou RA" aria-label="Buscar aluno" data-alunos-busca>
+</div>
+
+<div class="sc alunos-sala-lista" data-alunos-lista>
+  {% for aluno in alunos %}
+    <a class="row" href="#" data-aluno-nome="{{ aluno.usuario.nome }}" data-aluno-ra="{{ aluno.ra }}">
+      <div class="av alunos-sala-avatar">
+        {{ aluno.usuario.nome|slice:":1"|upper }}
+      </div>
+
+      <div class="alunos-sala-dados">
+        <div>{{ aluno.usuario.nome }}</div>
+        <small>RA: {{ aluno.ra|default:"Não informado" }}</small>
+      </div>
+
+      {% if aluno.usuario.status %}
+        <span class="alunos-sala-status ativo">Ativo</span>
+      {% else %}
+        <span class="alunos-sala-status inativo">Inativo</span>
+      {% endif %}
+    </a>
+  {% empty %}
+    <div class="card alunos-sala-vazio">
+      <b>Nenhum aluno encontrado</b>
+      <p class="nota">Não há alunos cadastrados nesta turma.</p>
+    </div>
+  {% endfor %}
+
+  <div class="card alunos-sala-vazio" data-alunos-vazio hidden>
+    <b>Nenhum aluno encontrado</b>
+  </div>
+</div>
+{% endblock %}
