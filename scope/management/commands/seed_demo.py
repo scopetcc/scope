@@ -96,9 +96,9 @@ class Command(BaseCommand):
             aluno_com_senha = None
             ras_cadastro = []
             alunos = (
-                ('300000000001', 'aluno.demo1@scope.test', 'Aluno Demonstração 1', True),
-                ('300000000002', 'aluno.demo2@scope.test', 'Aluno Demonstração 2', False),
-                ('300000000003', 'aluno.demo3@scope.test', 'Aluno Demonstração 3', False),
+                ('00001117551027', '00001117551027sp@al.educacao.sp.gov.br', 'Caio', True),
+                ('00001103612700', 'aluno.demo2@scope.test', 'Lucca', False),
+                ('0001142591876', 'aluno.demo3@scope.test', 'Manoel', False),
             )
             for indice, (ra, email, nome, com_senha) in enumerate(alunos, start=1):
                 auth_user = None
