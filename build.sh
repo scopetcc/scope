@@ -11,5 +11,9 @@ if [[ -n "${DJANGO_SUPERUSER_USERNAME:-}" && -n "${DJANGO_SUPERUSER_PASSWORD:-}"
 fi
 
 if [[ "${SEED_DEMO:-}" == "1" ]]; then
-    python manage.py seed_demo
+    if [[ "${SEED_RESET_SENHAS:-}" == "1" ]]; then
+        python manage.py seed_demo --reset-senhas
+    else
+        python manage.py seed_demo
+    fi
 fi

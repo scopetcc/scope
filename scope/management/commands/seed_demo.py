@@ -37,10 +37,18 @@ from scope.models import (
 class Command(BaseCommand):
     help = 'Cria registros demonstrativos para testar login e cadastro.'
 
+    def add_arguments(self, parser):
+        parser.add_argument(
+            '--reset-senhas',
+            action='store_true',
+            help='Redefine as senhas das contas de demonstração com login.',
+        )
+
     def handle(self, *args, **options):
         ano = timezone.localdate().year
         senha_professor = 'ScopeDemo123!'
         senha_aluno = 'AlunoDemo123!'
+        reset_senhas = options.get('reset_senhas', False)
         User = get_user_model()
 
         with transaction.atomic():
@@ -90,6 +98,7 @@ class Command(BaseCommand):
                 senha_professor,
                 auth_user=professor_usuario.auth_user if professor_usuario else None,
                 email_anterior=professor_usuario.email if professor_usuario else None,
+                reset_senha=reset_senhas,
             )
             professor_usuario = self._get_or_update_usuario(
                 email='professor.demo@scope.test',
@@ -111,6 +120,7 @@ class Command(BaseCommand):
 
             aluno_com_senha = None
             ras_cadastro = []
+            senhas_alunos = []
             alunos = (
                 ('00001117551027', '00001117551027sp@al.educacao.sp.gov.br', 'Caio', True),
                 ('00001103612700', 'aluno.demo2@scope.test', 'Lucca', False),
@@ -125,14 +135,15 @@ class Command(BaseCommand):
                     else Usuario.objects.filter(email=email).first()
                 )
                 auth_user = None
-                if com_senha:
+                if com_senha or (usuario and usuario.auth_user_id):
                     auth_user = self._get_auth_user(
                         User,
                         ra,
                         email,
-                        senha_aluno,
+                        senha_aluno if com_senha else '',
                         auth_user=usuario.auth_user if usuario else None,
                         email_anterior=usuario.email if usuario else None,
+                        reset_senha=reset_senhas and com_senha,
                     )
 
                 senha_hash = ''
@@ -167,6 +178,13 @@ class Command(BaseCommand):
                     aluno = Aluno.objects.create(**campos_aluno)
                 if com_senha:
                     aluno_com_senha = aluno
+                if com_senha:
+                    senha_teste = senha_aluno
+                elif usuario.auth_user_id:
+                    senha_teste = 'Senha existente preservada'
+                else:
+                    senha_teste = 'Cadastro necessário'
+                senhas_alunos.append((ra, senha_teste))
                 Matricula.objects.get_or_create(
                     aluno=aluno,
                     turma=turma,
@@ -262,8 +280,16 @@ class Command(BaseCommand):
                 )
 
         self.stdout.write(self.style.SUCCESS('Dados de demonstração prontos.'))
-        self.stdout.write(f'Professor: registro PROF-DEMO-001 | e-mail professor.demo@scope.test | senha {senha_professor}')
-        self.stdout.write(f'Aluno com login: RA 300000000001 | senha {senha_aluno}')
+        self.stdout.write('')
+        self.stdout.write('Perfil | RA ou registro funcional | Senha de teste')
+        self.stdout.write(f'Professor | PROF-DEMO-001 | {senha_professor}')
+        for ra, senha_teste in senhas_alunos:
+            self.stdout.write(f'Aluno | {ra} | {senha_teste}')
+        if not reset_senhas:
+            self.stdout.write(
+                'Contas existentes mantêm a senha atual; use --reset-senhas '
+                'para aplicar as senhas de teste.'
+            )
         self.stdout.write(f'RAs disponíveis para cadastro: {", ".join(ras_cadastro)}')
 
     @staticmethod
@@ -312,10 +338,16 @@ class Command(BaseCommand):
             usuario.save(update_fields=alterados)
         return usuario
 
-    @staticmethod
-    def _get_auth_user(User, username, email, password, auth_user=None, email_anterior=None):
-        if auth_user is None:
-            auth_user = User.objects.filter(username=username).first()
+    def _get_auth_user(
+        self,
+        User,
+        username,
+        email,
+        password,
+        auth_user=None,
+        email_anterior=None,
+        reset_senha=False,
+    ):
         if auth_user is None:
             emails = [email]
             if email_anterior and email_anterior != email:
@@ -326,23 +358,31 @@ class Command(BaseCommand):
                     f'Mais de uma conta Django corresponde ao usuário demonstrativo {email}.'
                 )
             auth_user = auth_users.first()
+        if auth_user is None:
+            auth_user = User.objects.filter(username=username).first()
 
         if auth_user is None:
-            return User.objects.create_user(
+            auth_user = User.objects.create_user(
                 username=username,
                 email=email,
                 password=password,
             )
 
         outro_usuario = User.objects.filter(username=username).exclude(pk=auth_user.pk).exists()
-        if outro_usuario:
-            raise CommandError(
-                f'O login {username} já pertence a outra conta Django.'
-            )
         alterados = []
-        if auth_user.get_username() != username:
+        if outro_usuario:
+            self.stdout.write(
+                self.style.WARNING(
+                    f'Aviso: não foi possível sincronizar o username para {username}; '
+                    'esse login já pertence a outra conta Django.'
+                )
+            )
+        elif auth_user.get_username() != username:
             auth_user.username = username
             alterados.append('username')
+        if reset_senha:
+            auth_user.set_password(password)
+            alterados.append('password')
         if auth_user.email != email:
             auth_user.email = email
             alterados.append('email')
